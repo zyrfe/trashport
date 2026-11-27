@@ -118,13 +118,24 @@ pub struct ServerHandle {
 impl ServerHandle {
     /// Starts a server thread and waits until it listens.
     pub fn spawn(options: ServerOptions) -> Result<Self, String> {
+        Self::spawn_with(options, |_| {})
+    }
+
+    /// As [`ServerHandle::spawn`], calling `configure` on the server app
+    /// before it runs: to choose how the game starts, for example
+    /// `app.insert_resource(sim::scenario::StartingScenario::inherited_station())`.
+    pub fn spawn_with(
+        options: ServerOptions,
+        configure: impl FnOnce(&mut App) + Send + 'static,
+    ) -> Result<Self, String> {
         let shutdown = Arc::new(AtomicBool::new(false));
         let (ready_tx, ready_rx) = mpsc::channel();
         let flag = shutdown.clone();
         let thread = std::thread::Builder::new()
             .name("server".into())
             .spawn(move || {
-                let app = server_app(&options);
+                let mut app = server_app(&options);
+                configure(&mut app);
                 run(app, &flag, options.exit_after, |result| {
                     let _ = ready_tx.send(result);
                 });

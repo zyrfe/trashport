@@ -412,8 +412,18 @@ impl DevServer {
     }
 
     /// Starts a server thread with the chosen dev plugins and waits until
-    /// it listens.
+    /// it listens. The game starts on the empty lot, with no guide.
     pub fn spawn(options: ServerOptions, modes: DevServerModes) -> Result<Self, String> {
+        Self::spawn_scenario(options, modes, sim::scenario::StartingScenario::default())
+    }
+
+    /// Starts a server thread whose new game begins with `scenario`, with
+    /// the chosen dev plugins, and waits until it listens.
+    pub fn spawn_scenario(
+        options: ServerOptions,
+        modes: DevServerModes,
+        scenario: sim::scenario::StartingScenario,
+    ) -> Result<Self, String> {
         let shutdown = Arc::new(AtomicBool::new(false));
         let (ready_tx, ready_rx) = mpsc::channel();
         let flag = shutdown.clone();
@@ -421,6 +431,12 @@ impl DevServer {
             .name("server".into())
             .spawn(move || {
                 let mut app = server::server_app(&options);
+                info!(
+                    "server: starting scenario {}{}",
+                    scenario.id,
+                    if scenario.guide { " with the guide" } else { "" }
+                );
+                app.insert_resource(scenario);
                 if modes.puppets || modes.crowd > 0 {
                     app.add_plugins(PuppetsPlugin);
                 }

@@ -12,9 +12,10 @@
 //! - **Rooms** are charged the same way through the `rooms` crate's hooks:
 //!   a [`RoomRequest`] whose designation cost the wallet cannot cover is
 //!   refused, and a [`RoomApplied`] is charged, booked under `rooms`.
-//! - **Other crates' money**: research funding and class grants arrive as a
-//!   [`MoneyRequest`], which this crate answers, booking research funding
-//!   under `research` and grants under `grants`.
+//! - **Other crates' money**: research funding, class grants and guide
+//!   rewards arrive as a [`MoneyRequest`], which this crate answers, booking
+//!   research funding under `research`, grants under `grants` and rewards
+//!   under `rewards`.
 //! - **Stock**: every placed object whose definition lists `stocks` gets a
 //!   [`Stock`]. Slots start empty with auto-restock on, so a new cabinet
 //!   orders its first delivery at once. Research's `TankCapacity` and
@@ -343,6 +344,8 @@ pub enum MoneyLine {
     Grant,
     /// Designating rooms: spending under `rooms`.
     Rooms,
+    /// A guide step's reward: income under `rewards`.
+    Reward,
 }
 
 impl From<MoneyReason> for MoneyLine {
@@ -350,6 +353,7 @@ impl From<MoneyReason> for MoneyLine {
         match reason {
             MoneyReason::ResearchFunding => MoneyLine::Research,
             MoneyReason::ClassGrant(_) => MoneyLine::Grant,
+            MoneyReason::GuideReward => MoneyLine::Reward,
         }
     }
 }
@@ -368,6 +372,7 @@ pub fn move_money(delta: Money, line: MoneyLine, wallet: &mut Wallet, ledger: &m
         MoneyLine::Research => period.research -= delta,
         MoneyLine::Rooms => period.rooms -= delta,
         MoneyLine::Grant => period.grants += delta,
+        MoneyLine::Reward => period.rewards += delta,
     });
     true
 }

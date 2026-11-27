@@ -1,0 +1,129 @@
+// Starting scenarios: what a new game begins with. Loaded by server and
+// client at startup; the server applies the chosen one once, before the
+// first tick. Rules: crates/scenario. The game binary picks one with
+// `scenario::StartingScenario`; a bare simulation app gets `empty`.
+//
+//   id:          stable id
+//   name:        display name
+//   intro:       two or three sentences the client shows once, at the start
+//   build:       built in order through the build rules, as if the server
+//                had sent the commands: free, and no research locks, but
+//                anything a player could not build stops the game starting
+//                with a message naming the step. Each is one of:
+//                  Floor(floor: "id", from: (x, z), to: (x, z))
+//                                    floors.ron id over a rectangle,
+//                                    corners included
+//                  Walls(wall: "id", from: (x, z), to: (x, z))
+//                                    walls.ron id along a straight run
+//                                    between grid corners; corner (x, z) is
+//                                    the north-west corner of tile (x, z)
+//                  Object(object: "id", at: (x, z), turns: n)
+//                                    objects.ron id, the minimum corner of
+//                                    its turned footprint at (x, z), turned
+//                                    n quarter turns (0 faces +z, 1 +x,
+//                                    2 -z, 3 -x)
+//                Each takes `level: n` too; the ground is 0.
+//   conditions:  the state things are left in, applied in order after the
+//                build. Objects are named by any tile they cover. Each is
+//                one of:
+//                  Stock(at: (x, z), good: "id", units: Some(n),
+//                        price: Some(f), auto_restock: Some(bool))
+//                                    one stock slot; price is a multiple
+//                                    of the good's fair price; parts left
+//                                    out stay as a new object has them
+//                  Grime(from: (x, z), to: (x, z), amount: n, vary: n)
+//                                    grime 0-255 painted on a rectangle,
+//                                    give or take `vary`
+//                  Litter(from: (x, z), to: (x, z), pieces: n, every: n)
+//                                    n pieces on about one tile in `every`
+//                  BinFill(at: (x, z), fill: n)
+//                  Wear(at: (x, z), wear: n)     0 to 100
+//                  Broken(at: (x, z), reason: "is ...")
+//                                    out of order; the reason follows the
+//                                    object's name, as in breakdowns.ron
+//                  Nest(at: (x, z), pest: "id", population: n, discovered: bool)
+//                  Staff(role: Janitor, count: n)   no hiring fee
+//                  ResearchPoints(points)
+//                  LandingFee(credits)
+//   wallet:      the balance at the start, or the economy's default
+//
+// Every (x, z) is in tiles from the site's start focus, rounded down: on
+// Dusty Flats that is tile (87, 82). The scenario lands where the cameras
+// first look, on any map big enough.
+[
+    (
+        id: "empty",
+        name: "Empty Lot",
+        intro: "You have bought a patch of desert, a permit and a very optimistic sign. There is nothing here yet but sand and potential, mostly sand. Lay down a pad, a pump and a tank, and see who lands.",
+    ),
+    (
+        id: "inherited_station",
+        name: "The Inheritance",
+        intro: "Great-Aunt Vexa has left you her gas station, a dented pump and several debts she describes as emotional. She left in a hurry, mid-sandwich, with the drinks priced for royalty and the tank running on fumes. Fix the place up before the customers notice.",
+        // A pad with its pump and tank east of the start focus; west of
+        // the pad, where crews come down the ramp, a concrete apron with a
+        // bench and a bin, and a corrugated shed open to the east with a
+        // drinks and a food cabinet against its back wall. Behind the shed,
+        // a lean-to Vexa walled up with a second drinks cabinet inside.
+        build: [
+            // The pad covers (5..16, -10..1). Its fuel point is on its east
+            // side: the pump stands just east of it, facing the ship.
+            Object(object: "landing_pad", at: (5, -10)),
+            Object(object: "fuel_pump", at: (17, -7), turns: 3),
+            Object(object: "fuel_tank", at: (19, -8), turns: 1),
+            Object(object: "pad_light", at: (5, -10)),
+            Object(object: "pad_light", at: (16, 1)),
+            // The apron between the pad's west edge and the shed.
+            Floor(floor: "concrete", from: (-1, -7), to: (4, 2)),
+            // The shed: floor (-6..-2, -6..-2), walls north, south and
+            // west, open to the east.
+            Floor(floor: "concrete", from: (-6, -6), to: (-2, -2)),
+            Walls(wall: "corrugated", from: (-6, -6), to: (-1, -6)),
+            Walls(wall: "corrugated", from: (-6, -1), to: (-1, -1)),
+            Walls(wall: "corrugated", from: (-6, -6), to: (-6, -1)),
+            // Against the back wall, facing out.
+            Object(object: "drink_cabinet", at: (-6, -5), turns: 1),
+            Object(object: "food_cabinet", at: (-6, -3), turns: 1),
+            // A bench at the south end of the apron, its bin beside it.
+            Object(object: "bench", at: (0, 0)),
+            Object(object: "trash_bin", at: (0, 2)),
+            // The lean-to behind the shed: tiles (-8, -4) and (-7, -4),
+            // closed in on every side, the shed's back wall to the east.
+            Floor(floor: "concrete", from: (-8, -4), to: (-7, -4)),
+            Walls(wall: "rust", from: (-8, -4), to: (-6, -4)),
+            Walls(wall: "rust", from: (-8, -3), to: (-6, -3)),
+            Walls(wall: "rust", from: (-8, -4), to: (-8, -3)),
+            Object(object: "drink_cabinet", at: (-8, -4), turns: 1),
+        ],
+        conditions: [
+            // 1. The tank is nearly dry and nobody reorders.
+            Stock(at: (19, -8), good: "hyperdiesel", units: Some(60), auto_restock: Some(false)),
+            // 2. Drinks at twice the fair price.
+            Stock(at: (-6, -5), good: "sludge_fizz", units: Some(4), price: Some(2.0)),
+            Stock(at: (-6, -5), good: "nebula_nectar", units: Some(4), price: Some(2.0)),
+            Stock(at: (-6, -5), good: "brine_shake", units: Some(4), price: Some(2.0)),
+            // 3. The food cabinet is broken.
+            Stock(at: (-6, -3), good: "grub_roll", units: Some(3)),
+            Stock(at: (-6, -3), good: "void_noodles", units: Some(3)),
+            Stock(at: (-6, -3), good: "crater_chips", units: Some(3)),
+            Wear(at: (-6, -3), wear: 70),
+            Broken(at: (-6, -3), reason: "is playing whale song at full volume and will not open until it finishes"),
+            // 4. Mess round the shed: an overflowing bin, litter, a grubby
+            // shed front and a trodden path to the pad. Enough to see and
+            // to rate, not enough to feed pests for the first days.
+            BinFill(at: (0, 2), fill: 12),
+            Grime(from: (-4, -6), to: (-2, -2), amount: 72, vary: 10),
+            Litter(from: (-6, -6), to: (-2, -2), pieces: 1, every: 3),
+            Litter(from: (-1, -7), to: (4, 2), pieces: 1, every: 8),
+            // 5. The walled-up cabinet, fully stocked at fair prices.
+            Stock(at: (-8, -4), good: "sludge_fizz", units: Some(12)),
+            Stock(at: (-8, -4), good: "nebula_nectar", units: Some(12)),
+            Stock(at: (-8, -4), good: "brine_shake", units: Some(12)),
+            // 6. No Tinkering Bench: nothing to set.
+        ],
+        // Enough to fill the tank (1,368), hire a janitor (150) and a
+        // technician (250) and build a Tinkering Bench (1,200), with a
+        // little over for the first restocks, wages and research.
+        wallet: Some(3500),
+    ),
+]

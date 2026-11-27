@@ -6,6 +6,7 @@
 //!   map. Too small to work is allowed, with a warning.
 //! - Drag from inside a room of the chosen type to extend it.
 //! - Hold Ctrl, Alt or Cmd, or pick Shrink, to take tiles out of a room.
+//! - Pick Place Door and click a wall or grid edge to fit a hatch.
 //! - With the bay option on, one drag lays floor, puts up walls on every
 //!   side but the open front (enclosed types get a doorway in the front
 //!   instead, see [`protocol::rooms::bay_walls`]) and designates the room.
@@ -20,12 +21,12 @@ use build::{BuildContext, BuildRejection, ObjectIndex, Target};
 use camera::{CursorOnPlane, PointerOverUi};
 use grid::Grid;
 use protocol::build::{BuildCommand, FloorId, WallId};
-use protocol::coords::{Edge, TilePos, TileRect};
+use protocol::coords::{ChunkKey, Edge, TilePos, TileRect};
 use protocol::defs::GameData;
 use protocol::economy::{Money, Wallet};
 use protocol::rooms::{
     Doorway, Enclosure, Room, RoomCommand, RoomId, RoomShape, RoomStats, RoomTypeDef, Side,
-    bay_walls,
+    bay_walls_with,
 };
 use protocol::site::Site;
 use rooms::{RoomContext, RoomMap, Rooms};
@@ -40,6 +41,8 @@ pub enum RoomMode {
     Designate,
     /// Take tiles out of a room.
     Shrink,
+    /// Fit doorways along wall edges.
+    Door,
 }
 
 /// The room tool's settings.
@@ -102,6 +105,8 @@ pub struct RoomPreview {
     pub tiles: Vec<(TilePos, TileMark)>,
     /// Walls a bay would put up, and whether each can stand.
     pub walls: Vec<(Edge, bool)>,
+    /// The front edge that will contain an enclosed bay's entrance.
+    pub door: Option<Edge>,
     /// Tiles that change, for the size line.
     pub changed: u32,
     /// Everything it costs together, in credits.
@@ -275,8 +280,7 @@ pub fn bay_doorway(rect: TileRect, front: Side) -> Doorway {
 
 /// The wall type that fills a bay's doorway: the first passable one.
 pub fn doorway_wall(data: &GameData) -> Option<WallId> {
-    data.wall_ids()
-        .find(|id| data.wall(*id).is_some_and(|def| def.passable))
+    data.wall_ids().find(|&id| data.wall_passable(id))
 }
 
 /// The build commands a bay lays before its room: floor, then walls on
@@ -290,36 +294,17 @@ pub fn bay_commands(
     data: &GameData,
 ) -> Vec<BuildCommand> {
     let mut commands = vec![BuildCommand::PlaceFloor { rect, floor }];
-    match def.enclosure {
-        Enclosure::Open => commands.extend(bay_walls(rect, wall, &[front], None)),
-        Enclosure::Enclosed => {
-            let door = bay_doorway(rect, front);
-            commands.extend(bay_walls(rect, wall, &[], Some(door)));
-            // A doorway wall in the gap, when there is a passable type.
-            if let Some(doorway) = doorway_wall(data) {
-                let run = front.run_of(rect);
-                let start = match run.axis {
-                    protocol::coords::EdgeAxis::X => protocol::coords::Vertex::new(
-                        run.start.x + door.offset as i32,
-                        run.start.z,
-                        run.start.level,
-                    ),
-                    protocol::coords::EdgeAxis::Z => protocol::coords::Vertex::new(
-                        run.start.x,
-                        run.start.z + door.offset as i32,
-                        run.start.level,
-                    ),
-                };
-                commands.push(BuildCommand::PlaceWalls {
-                    run: protocol::coords::WallRun {
-                        start,
-                        axis: run.axis,
-                        len: door.width,
-                    },
-                    wall: doorway,
-                });
-            }
-        }
+    let solid = if data.wall_passable(wall) {
+        data.wall_ids().find(|&id| !data.wall_passable(id))
+    } else {
+        Some(wall)
+    };
+    let (open, door) = match def.enclosure {
+        Enclosure::Open => (std::slice::from_ref(&front), None),
+        Enclosure::Enclosed => (&[][..], Some(bay_doorway(rect, front))),
+    };
+    if let Some(solid) = solid {
+        commands.extend(bay_walls_with(rect, solid, doorway_wall(data), open, door));
     }
     commands
 }
@@ -487,12 +472,29 @@ fn judge_bay(
     // Tiles the floor cannot be laid on, with the reason.
     let mut unfloored: HashMap<TilePos, BuildRejection> = HashMap::new();
     let mut first_wall_problem = None;
+    let mut door_problem = None;
+    let mut upper_floor = None;
     for command in bay_commands(def, rect, front, floor, wall, scene.data) {
+        let ctx = BuildContext {
+            grid: upper_floor.as_ref().unwrap_or(scene.grid),
+            ..ctx
+        };
         let result = build::plan(&ctx, &command, None);
+        if let BuildCommand::PlaceWalls { run, wall } = &command
+            && scene.data.wall_passable(*wall)
+        {
+            preview.door = run.edges().next();
+            if let Err(reason) = &result && *reason != BuildRejection::NothingToChange {
+                door_problem = Some(format!("Cannot fit the door. {reason}"));
+            }
+        }
         match &command {
             BuildCommand::PlaceFloor { .. } => match result {
                 Ok(plan) => {
                     floor_cost += plan.cost;
+                    if rect.level > 0 {
+                        upper_floor = Some(grid_after_bay_floor(scene.grid, rect, &plan));
+                    }
                     for (target, reason) in &plan.skipped {
                         if let Target::Tile(tile) = target
                             && *reason != BuildRejection::NothingToChange
@@ -571,7 +573,7 @@ fn judge_bay(
     if rect.area() > rooms::MAX_RECT_AREA {
         problem = Some("Too large for one room".into());
     }
-    match problem {
+    match problem.or(door_problem) {
         Some(problem) => preview.error = Some(problem),
         None => {
             preview.warnings = size_warnings(
@@ -591,6 +593,28 @@ fn judge_bay(
             });
         }
     }
+}
+
+/// Walls are built after the floor. Preview their support and doorway access
+/// using the accepted floor changes and the existing tiles on either side.
+fn grid_after_bay_floor(grid: &Grid, rect: TileRect, plan: &build::BuildPlan) -> Grid {
+    let mut projected = Grid::default();
+    let min = TilePos::new(rect.min_x - 1, rect.min_z - 1, rect.level).chunk();
+    let max = TilePos::new(rect.max_x + 1, rect.max_z + 1, rect.level).chunk();
+    for cz in min.cz..=max.cz {
+        for cx in min.cx..=max.cx {
+            let key = ChunkKey::new(cx, cz, rect.level);
+            if let Some(chunk) = grid.chunk(key) {
+                projected.insert_chunk(key, chunk.clone());
+            }
+        }
+    }
+    for change in &plan.changes {
+        if let build::BuildChange::Floor { tile, floor } = change {
+            projected.set_floor(*tile, *floor);
+        }
+    }
+    projected
 }
 
 /// Marks each tile of `rect` for joining `joining` (or a new room).
@@ -674,7 +698,7 @@ pub(crate) fn update_room_gesture(
     mut send_build: MessageWriter<BuildCommand>,
     mut send_room: MessageWriter<RoomCommand>,
 ) {
-    if active.tool != Tool::Rooms {
+    if active.tool != Tool::Rooms || tool.mode == RoomMode::Door {
         if *preview != RoomPreview::default() {
             *preview = RoomPreview::default();
         }

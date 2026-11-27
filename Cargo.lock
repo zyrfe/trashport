@@ -3358,6 +3358,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "guide"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "bevy_replicon",
+ "build",
+ "clock",
+ "content",
+ "nav",
+ "net",
+ "profile",
+ "protocol",
+ "research",
+ "scenario",
+]
+
+[[package]]
 name = "guillotiere"
 version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5429,6 +5446,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "scenario"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "bevy_replicon",
+ "build",
+ "clock",
+ "fields",
+ "grid",
+ "net",
+ "pests",
+ "protocol",
+ "research",
+ "wear",
+]
+
+[[package]]
 name = "scoped-tls"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5584,6 +5618,7 @@ dependencies = [
  "fields",
  "grid",
  "grime",
+ "guide",
  "jobs",
  "nav",
  "net",
@@ -5593,6 +5628,7 @@ dependencies = [
  "protocol",
  "research",
  "rooms",
+ "scenario",
  "ships",
  "wear",
 ]
@@ -6233,10 +6269,12 @@ name = "view"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "build",
  "camera",
  "content",
  "fields",
  "grid",
+ "nav",
  "protocol",
  "rooms",
 ]

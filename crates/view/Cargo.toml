@@ -14,4 +14,6 @@ grid.workspace = true
 fields.workspace = true
 rooms.workspace = true
 camera.workspace = true
+build.workspace = true
+nav.workspace = true
 bevy = { workspace = true, features = ["3d", "ui", "jpeg", "system_font_discovery"] }

@@ -27,6 +27,8 @@ pub use pests;
 pub use profile;
 pub use research;
 pub use rooms;
+pub use scenario;
+pub use guide;
 pub use protocol;
 pub use ships;
 pub use wear;
@@ -56,5 +58,7 @@ impl PluginGroup for SimPlugins {
             .add(pests::PestsPlugin)
             .add(profile::ProfilePlugin)
             .add(research::ResearchPlugin)
+            .add(scenario::ScenarioPlugin)
+            .add(guide::GuidePlugin)
     }
 }

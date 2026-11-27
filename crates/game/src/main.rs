@@ -3,6 +3,11 @@
 //! - `game` hosts on `--port` (default 7777) and connects to itself over UDP,
 //!   the same way a remote player connects.
 //! - `game --join <addr:port>` joins a running host.
+//! - A hosted new game starts with the inherited gas station and the guide
+//!   (`--scenario <id>` picks another starting scenario from
+//!   `scenarios.ron`; `--scenario empty` is the bare lot, still with the
+//!   guide). The dev demos build their own port on an empty lot, with no
+//!   guide. A joining client takes whatever the host has.
 //!
 //! Dev flags: `--demo`, `--demo-puppets`, `--demo-mess`, `--screenshot
 //! <path.png>`, `--screenshot-at <t1,t2>`, `--exit-after <seconds>`,
@@ -12,7 +17,9 @@
 //! `--staff`, `--overlay`, `--tool <name>`, `--object <id>`, `--cursor
 //! <x,z>`, `--demo-promenade`, `--research`, `--port-panel`, `--rooms`,
 //! `--room-type <id>`, `--drag <x,z>`, `--bay <side>`, `--window <WxH>`,
-//! `--offscreen`. See the `devtools` crate.
+//! `--offscreen`, `--guide-step <id>`, `--intro`, `--no-intro`,
+//! `--guide-collapsed`, `--guide-fix <what>`, `--guide-standin`. See the
+//! `devtools` crate.
 
 use std::net::{Ipv4Addr, SocketAddr, ToSocketAddrs};
 use std::path::PathBuf;
@@ -24,11 +31,12 @@ use bevy::winit::WinitSettings;
 use clap::Parser;
 use client::ClientPlugins;
 use devtools::{DevServer, DevServerModes, DevToolsPlugin};
-use server::{ServerHandle, ServerOptions};
+use server::ServerOptions;
 use sim::SimPlugins;
 use sim::content::{ContentPlugin, find_assets_root};
 use sim::net::{DEFAULT_PORT, NetMode, NetPlugin};
 use sim::protocol::clock::GameSpeed;
+use sim::scenario::StartingScenario;
 
 /// Trashport.
 #[derive(Parser, Debug)]
@@ -165,6 +173,29 @@ struct Args {
     /// Window size in logical pixels, `WIDTHxHEIGHT`, instead of maximized.
     #[arg(long, value_name = "WxH", value_parser = parse_window)]
     window: Option<(u32, u32)>,
+    /// The starting scenario of a new game, when hosting: `inherited_station`
+    /// (the default) or `empty`. The demos always start on an empty lot.
+    #[arg(long, value_name = "ID")]
+    scenario: Option<String>,
+    /// Put this step of the guide in focus, to capture its pointer.
+    #[arg(long, value_name = "ID")]
+    guide_step: Option<String>,
+    /// Hold the scenario's introduction card open.
+    #[arg(long)]
+    intro: bool,
+    /// Dev stand-in: a made-up guide and introduction on this client only.
+    #[arg(long)]
+    guide_standin: bool,
+    /// Leave the scenario's introduction out, for captures.
+    #[arg(long)]
+    no_intro: bool,
+    /// Start with the guide folded to one line.
+    #[arg(long)]
+    guide_collapsed: bool,
+    /// Send fixes for the starting problems through the real commands a few
+    /// seconds in: `tank`, `drinks`, `janitor`, `technician`, comma separated.
+    #[arg(long, value_name = "WHAT,..", value_delimiter = ',')]
+    guide_fix: Vec<String>,
 }
 
 fn parse_window(value: &str) -> Result<(u32, u32), String> {
@@ -218,6 +249,30 @@ fn main() -> AppExit {
             }),
     );
 
+    // An unknown scenario would stop the server thread; say so here instead.
+    if let Some(id) = &args.scenario
+        && args.join.is_none()
+    {
+        match sim::content::load_game_data(&assets) {
+            Ok(data) if data.scenario(id).is_none() => {
+                let known: Vec<&str> = data.scenarios.scenarios.iter().map(|s| s.id.as_str()).collect();
+                eprintln!("no scenario `{id}`; scenarios.ron has {}", known.join(", "));
+                return AppExit::error();
+            }
+            Err(err) => {
+                eprintln!("{err}");
+                return AppExit::error();
+            }
+            Ok(_) => {}
+        }
+    }
+    // The dev demos build their own port on an empty lot, guide skipped.
+    let demo_lot = args.join.is_none()
+        && (args.demo
+            || args.demo_puppets
+            || args.demo_mess
+            || args.demo_promenade
+            || args.demo_crowd.is_some());
     let (mode, server) = match &args.join {
         Some(target) => match resolve(target) {
             Ok(addr) => (NetMode::Join { addr }, None),
@@ -240,14 +295,21 @@ fn main() -> AppExit {
                 promenade: args.demo_promenade,
                 crowd: args.demo_crowd.unwrap_or(0),
             };
-            let spawned = if modes.any() {
-                DevServer::spawn(options, modes).map(Hosted::Puppets)
+            // A new game starts with the inherited station and the guide;
+            // the demos build their own port on an empty lot, guideless.
+            let scenario = if demo_lot {
+                StartingScenario::default()
             } else {
-                ServerHandle::spawn(options).map(Hosted::Plain)
+                StartingScenario::new_game(
+                    args.scenario
+                        .clone()
+                        .unwrap_or_else(|| sim::protocol::scenario::INHERITED_STATION.to_owned()),
+                )
             };
+            let spawned = DevServer::spawn_scenario(options, modes, scenario);
             match spawned {
                 Ok(server) => {
-                    let addr = SocketAddr::new(Ipv4Addr::LOCALHOST.into(), server.port());
+                    let addr = SocketAddr::new(Ipv4Addr::LOCALHOST.into(), server.addr.port());
                     (NetMode::Join { addr }, Some(server))
                 }
                 Err(err) => {
@@ -297,6 +359,13 @@ fn main() -> AppExit {
             celebrate: args.celebrate,
             designate: args.designate,
             scroll: args.scroll,
+            guide_step: args.guide_step,
+            intro: args.intro,
+            guide_standin: args.guide_standin,
+            skip_guide: demo_lot,
+            no_intro: args.no_intro,
+            guide_collapsed: args.guide_collapsed,
+            guide_fix: args.guide_fix,
         },
     ))
     // Keep updating in the background: this client is in a live multiplayer game.
@@ -306,27 +375,10 @@ fn main() -> AppExit {
     }
 
     let exit = app.run();
-    match server {
-        Some(Hosted::Plain(server)) => server.shutdown(),
-        Some(Hosted::Puppets(server)) => server.shutdown(),
-        None => {}
+    if let Some(server) = server {
+        server.shutdown();
     }
     exit
-}
-
-/// The in-process server, with or without dev puppets.
-enum Hosted {
-    Plain(ServerHandle),
-    Puppets(DevServer),
-}
-
-impl Hosted {
-    fn port(&self) -> u16 {
-        match self {
-            Hosted::Plain(server) => server.addr.port(),
-            Hosted::Puppets(server) => server.addr.port(),
-        }
-    }
 }
 
 /// Starts maximized, never fullscreen.

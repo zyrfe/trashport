@@ -1,7 +1,11 @@
 //! Brief moments for good news: a card in the middle of the screen when the
-//! port reaches a new class (its name, the grant, and what it unlocked) and
-//! a smaller toast when a research project completes (what is now
-//! available). Neither blocks input or waits for a click; both fade.
+//! port reaches a new class (its name, the grant, and what it unlocked), a
+//! smaller toast when a research project completes (what is now
+//! available), and one when a step of the guide is done (its title and
+//! reward). None blocks input or waits for a click; all fade. Guide steps
+//! that finish together queue and show one after another.
+
+use std::collections::VecDeque;
 
 use bevy::prelude::*;
 use protocol::defs::GameData;
@@ -15,6 +19,20 @@ use crate::style::*;
 pub const CLASS_SECONDS: f32 = 7.0;
 /// How long a research toast stays, in seconds.
 pub const RESEARCH_SECONDS: f32 = 5.5;
+
+/// How long a guide step's toast stays, in seconds.
+pub const STEP_SECONDS: f32 = 3.4;
+
+/// Guide steps done and waiting for their toast, and the one showing.
+#[derive(Resource, Default, Debug)]
+pub struct StepToasts {
+    pub queue: VecDeque<crate::guide::StepDone>,
+    showing: Option<Entity>,
+}
+
+/// A guide step's toast.
+#[derive(Component)]
+pub struct StepToast;
 
 /// The newest celebration, for tests and tools.
 #[derive(Resource, Default, Debug)]
@@ -216,12 +234,98 @@ pub(crate) fn celebrate(
     }
 }
 
+/// Shows a toast for each finished guide step, one at a time.
+pub(crate) fn celebrate_steps(
+    mut commands: Commands,
+    time: Res<Time<Real>>,
+    mut done: MessageReader<crate::guide::StepDone>,
+    mut toasts: ResMut<StepToasts>,
+    alive: Query<(), With<StepToast>>,
+    mut last: ResMut<LastCelebration>,
+) {
+    toasts.queue.extend(done.read().cloned());
+    if toasts.showing.is_some_and(|toast| alive.contains(toast)) {
+        return;
+    }
+    toasts.showing = None;
+    let Some(step) = toasts.queue.pop_front() else {
+        return;
+    };
+    let reward = if step.reward.0 > 0 {
+        format!("+{}", step.reward.whole())
+    } else {
+        String::new()
+    };
+    last.0 = Some(format!("Step done: {} {reward}", step.title).trim_end().to_owned());
+    info!("guide: step done: {} {reward}", step.title);
+    let card = commands
+        .spawn((
+            Node {
+                flex_direction: FlexDirection::Row,
+                align_items: AlignItems::Center,
+                column_gap: px(14),
+                padding: UiRect::axes(px(18), px(8)),
+                border: UiRect::all(px(1.5)),
+                border_radius: BorderRadius::all(px(12)),
+                max_width: px(640),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.13, 0.11, 0.05, 0.94)),
+            BorderColor::all(ACTIVE),
+            BoxShadow::new(Color::srgba(1.0, 0.75, 0.2, 0.25), px(0), px(0), px(3), px(16)),
+            UiTransform::from_scale(Vec2::splat(0.8)),
+            Pickable::IGNORE,
+        ))
+        .with_children(|card| {
+            card.spawn(text_colored("\u{2714}", 26.0, 800, GOOD));
+            card.spawn((
+                Node {
+                    flex_direction: FlexDirection::Column,
+                    row_gap: px(1),
+                    ..default()
+                },
+                Pickable::IGNORE,
+                children![
+                    text_colored("GUIDE STEP DONE", 11.5, 800, ACTIVE),
+                    text_colored(step.title.clone(), 18.0, 800, TEXT),
+                ],
+            ));
+            if !reward.is_empty() {
+                card.spawn(text_colored(reward, 22.0, 900, GOOD));
+            }
+        })
+        .id();
+    let toast = commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(0),
+                right: px(0),
+                top: px(180),
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+            GlobalZIndex(28),
+            Pickable::IGNORE,
+            StepToast,
+            Celebration {
+                born: time.elapsed_secs(),
+                lasts: STEP_SECONDS,
+                card,
+            },
+        ))
+        .add_child(card)
+        .id();
+    toasts.showing = Some(toast);
+}
+
 /// Pops the cards in, then fades and removes them.
 pub(crate) fn fade_celebrations(
     mut commands: Commands,
     time: Res<Time<Real>>,
     moments: Query<(Entity, &Celebration)>,
-    mut cards: Query<(&mut UiTransform, &mut BackgroundColor, &mut BorderColor, &Children)>,
+    mut cards: Query<(&mut UiTransform, &mut BackgroundColor, &mut BorderColor)>,
+    tree: Query<&Children>,
     mut texts: Query<&mut TextColor>,
 ) {
     let now = time.elapsed_secs();
@@ -235,8 +339,7 @@ pub(crate) fn fade_celebrations(
         // A little overshoot as it lands.
         let scale = 0.6 + 0.4 * pop + 0.06 * (pop * std::f32::consts::PI).sin();
         let alpha = ((moment.lasts - age) / 1.2).clamp(0.0, 1.0).min(pop.max(0.2));
-        let Ok((mut transform, mut background, mut border, children)) = cards.get_mut(moment.card)
-        else {
+        let Ok((mut transform, mut background, mut border)) = cards.get_mut(moment.card) else {
             continue;
         };
         transform.scale = Vec2::splat(scale);
@@ -244,8 +347,8 @@ pub(crate) fn fade_celebrations(
         let mut rim = border.top;
         rim.set_alpha(alpha);
         border.set_all(rim);
-        for child in children {
-            if let Ok(mut color) = texts.get_mut(*child) {
+        for child in tree.iter_descendants(moment.card) {
+            if let Ok(mut color) = texts.get_mut(child) {
                 color.0.set_alpha(alpha);
             }
         }

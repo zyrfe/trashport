@@ -147,7 +147,13 @@ pub(crate) struct AlertMemory {
     nests: Option<u32>,
     broken: Option<u32>,
     unpaid: Option<bool>,
+    /// When the first report arrived: what is true in the first moments
+    /// (a station inherited with a broken cabinet) is taken as known.
+    first_seen: Option<f32>,
 }
+
+/// Seconds after the first report during which changes are taken as known.
+const SETTLING_SECONDS: f32 = 4.0;
 
 #[derive(Component)]
 pub(crate) struct AlertBanner {
@@ -170,6 +176,13 @@ pub(crate) fn raise_alerts(
     old: Query<Entity, With<AlertBanner>>,
 ) {
     let mut message: Option<(String, Color)> = None;
+    let now = time.elapsed_secs();
+    if pests.is_some() || wear.is_some() || roster.is_some() {
+        memory.first_seen.get_or_insert(now);
+    }
+    let settling = memory
+        .first_seen
+        .is_none_or(|at| now - at < SETTLING_SECONDS);
     if let Some(pests) = &pests {
         let seen = memory.nests.replace(pests.discovered);
         if let Some(before) = seen
@@ -215,8 +228,24 @@ pub(crate) fn raise_alerts(
     let Some((line, background)) = message else {
         return;
     };
+    if settling {
+        return;
+    }
+    spawn_banner(&mut commands, &time, &mut last, &old, line, background);
+}
+
+/// A banner at the top of the screen, replacing any showing.
+fn spawn_banner(
+    commands: &mut Commands,
+    time: &Time<Real>,
+    last: &mut LastAlert,
+    old: &Query<Entity, With<AlertBanner>>,
+    line: String,
+    background: Color,
+) {
+    info!("alert: {line}");
     last.0 = Some(line.clone());
-    for entity in &old {
+    for entity in old {
         commands.entity(entity).despawn();
     }
     let text = commands
@@ -260,6 +289,131 @@ pub(crate) fn raise_alerts(
             },
         ))
         .add_child(banner);
+}
+
+/// What the traffic alerts have reported, and the day's count of ships
+/// turned away.
+#[derive(Resource, Default, Debug)]
+pub struct TrafficMemory {
+    no_fuel: Option<u32>,
+    circling: Option<u32>,
+    told_no_fuel: bool,
+    told_circling: bool,
+    /// The game day the count below started.
+    day: Option<u64>,
+    /// Ships turned away since the game started, at the start of `day` (or
+    /// when this client first saw the traffic, if it joined that day).
+    turned_away_before: u32,
+}
+
+impl TrafficMemory {
+    /// Ships turned away today, as far as this client has seen.
+    pub fn turned_away_today(&self, traffic: &protocol::ships::Traffic) -> u32 {
+        traffic.turned_away.saturating_sub(self.turned_away_before)
+    }
+}
+
+/// Why ships get no fuel, in a few words, from what the client can see:
+/// no tank, every tank dry, or no pump.
+pub fn no_fuel_reason(
+    tanks: &[(u32, bool)],
+    pumps: usize,
+) -> &'static str {
+    if pumps == 0 {
+        "there is no fuel pump by the pad"
+    } else if tanks.is_empty() {
+        "there is no fuel tank"
+    } else if tanks.iter().all(|(units, _)| *units == 0) {
+        if tanks.iter().all(|(_, auto)| !auto) {
+            "the fuel tank is empty and restocking is off"
+        } else {
+            "the fuel tank is empty"
+        }
+    } else {
+        "no pump reaches its pad"
+    }
+}
+
+/// The fuel in each tank slot, with whether it restocks itself.
+pub fn fuel_tanks<'a>(
+    stocks: impl Iterator<Item = &'a protocol::economy::Stock>,
+    data: &protocol::defs::GameData,
+) -> Vec<(u32, bool)> {
+    stocks
+        .flat_map(|stock| stock.slots.iter())
+        .filter(|slot| {
+            data.good(&slot.good)
+                .is_some_and(|g| g.kind == protocol::economy::GoodKind::Fuel)
+        })
+        .map(|slot| (slot.units, slot.auto_restock))
+        .collect()
+}
+
+/// Banners for traffic trouble the player may not have noticed: the first
+/// ship to leave without fuel (and why), and ships circling because every
+/// pad is taken. Values a client sees on joining are taken as known. Also
+/// keeps the day's count of ships turned away.
+pub(crate) fn traffic_alerts(
+    mut commands: Commands,
+    time: Res<Time<Real>>,
+    traffic: Option<Res<protocol::ships::Traffic>>,
+    clock: Option<Res<protocol::clock::GameClock>>,
+    data: Res<protocol::defs::GameData>,
+    objects: Query<(&protocol::build::PlacedObject, Option<&protocol::economy::Stock>)>,
+    mut memory: ResMut<TrafficMemory>,
+    mut last: ResMut<LastAlert>,
+    old: Query<Entity, With<AlertBanner>>,
+) {
+    let Some(traffic) = traffic else { return };
+    if let Some(clock) = &clock {
+        let day = clock.day();
+        if memory.day != Some(day) {
+            // A new day starts the count again; a client joining mid-day
+            // counts from what it first sees.
+            memory.day = Some(day);
+            memory.turned_away_before = traffic.turned_away;
+        }
+    }
+    if !traffic.is_changed() {
+        return;
+    }
+    let mut message: Option<(String, Color)> = None;
+    let seen = memory.no_fuel.replace(traffic.no_fuel);
+    if let Some(before) = seen
+        && traffic.no_fuel > before
+        && !memory.told_no_fuel
+    {
+        memory.told_no_fuel = true;
+        let tanks = fuel_tanks(objects.iter().filter_map(|(_, stock)| stock), &data);
+        let pumps = objects
+            .iter()
+            .filter(|(o, _)| {
+                data.object(&o.def)
+                    .is_some_and(|d| d.kind == protocol::defs::ObjectKind::FuelPump)
+            })
+            .count();
+        let reason = no_fuel_reason(&tanks, pumps);
+        message = Some((
+            format!("\u{26FD} A ship left without fuel: {reason}. No fuel, no sale."),
+            Color::srgba(0.5, 0.2, 0.05, 0.95),
+        ));
+    }
+    let seen = memory.circling.replace(traffic.circling);
+    if seen.is_some_and(|before| before == 0)
+        && traffic.circling > 0
+        && message.is_none()
+        && !memory.told_circling
+    {
+        memory.told_circling = true;
+        message = Some((
+            "\u{2708} A ship is circling: every landing pad is taken. Another pad would let it land."
+                .into(),
+            Color::srgba(0.12, 0.28, 0.5, 0.95),
+        ));
+    }
+    if let Some((line, background)) = message {
+        spawn_banner(&mut commands, &time, &mut last, &old, line, background);
+    }
 }
 
 pub(crate) fn fade_alerts(
@@ -341,6 +495,7 @@ pub(crate) fn overlay_legend() -> impl Bundle {
             swatch(Color::srgb(0.1, 0.6, 0.2), "Clean"),
             swatch(Color::srgb(0.95, 0.75, 0.1), "Dirty"),
             swatch(Color::srgb(0.9, 0.1, 0.05), "Filthy or littered"),
+            swatch(Color::srgb(0.32, 0.05, 0.42), "Hatched: encrusted, needs a deep clean"),
         ],
     )
 }
@@ -409,7 +564,7 @@ pub fn cursor_lines(
     let mut refused = false;
     match active.tool {
         buildtools::Tool::Select => {}
-        buildtools::Tool::Rooms => {
+        buildtools::Tool::Rooms if preview.command.is_none() => {
             let Some(rect) = rooms.rect.filter(|_| rooms.dragging || rooms.error.is_some())
             else {
                 return (lines, false);

@@ -253,6 +253,8 @@ pub struct WallLayout {
     pub posts: Vec<Vec3>,
     /// Edges drawn with their wall type's model, such as the corrugated panel.
     pub panels: Vec<(Edge, WallId)>,
+    /// Edges whose moving hatch leaves are drawn separately from the frame.
+    pub hatches: Vec<(Edge, WallId)>,
 }
 
 /// Lays out a chunk's walls. Walls whose type `has_model` are returned as
@@ -303,6 +305,9 @@ pub fn wall_layout(
                         ),
                     ),
                 };
+                if data.wall(WallId(wall)).is_some_and(|def| def.hatch_panel.is_some()) {
+                    layout.hatches.push((edge, WallId(wall)));
+                }
                 if has_model(WallId(wall)) {
                     layout.panels.push((edge, WallId(wall)));
                     continue;

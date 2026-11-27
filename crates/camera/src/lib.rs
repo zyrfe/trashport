@@ -74,6 +74,10 @@ pub struct CameraSettings {
     /// Pan when the cursor touches a window edge.
     pub edge_pan: bool,
     pub edge_margin: f32,
+    /// When framing what has been built, how far right of the middle of
+    /// the screen to put it, as a share of half the screen's width: the
+    /// guide card sits on the left.
+    pub frame_shift: f32,
 }
 
 impl Default for CameraSettings {
@@ -89,6 +93,7 @@ impl Default for CameraSettings {
             smoothing: 12.0,
             edge_pan: true,
             edge_margin: 6.0,
+            frame_shift: 0.2,
         }
     }
 }
@@ -277,8 +282,10 @@ pub fn framing_distance(size: Vec2, settings: &CameraSettings) -> f32 {
         .clamp(settings.min_distance.max(24.0), settings.max_distance * 0.8)
 }
 
-/// A client that joins a game in progress starts looking at what has been
-/// built rather than the empty site default. While the world streams in,
+/// A client that joins a game in progress, or a new game that starts with a
+/// station already built, starts looking at what has been built rather
+/// than the empty site default, a little right of the middle of the
+/// screen ([`CameraSettings::frame_shift`]) to clear the guide on the left. While the world streams in,
 /// the frame follows it; the first time the player moves the camera, or
 /// once [`FRAMING_WINDOW`] has passed, it stops.
 fn frame_built_area(
@@ -308,9 +315,15 @@ fn frame_built_area(
         return;
     };
     let center = (min + max) * 0.5;
-    let distance = framing_distance(max - min, &settings);
+    // A little further out, to leave room for the shift.
+    let distance = framing_distance(max - min, &settings) * (1.0 + settings.frame_shift * 0.5);
+    // About the screen's half width at the focus, for a wide window.
+    let half_width = distance * (settings.fov_degrees.to_radians() * 0.5).tan() * 1.7;
     for mut camera in &mut cameras {
-        camera.target.focus = Vec3::new(center.x, level_floor_y(view.current), center.y);
+        let yaw = camera.target.yaw;
+        let right = Vec3::new(yaw.cos(), 0.0, -yaw.sin());
+        camera.target.focus = Vec3::new(center.x, level_floor_y(view.current), center.y)
+            - right * half_width * settings.frame_shift;
         camera.target.distance = distance;
         if !framing.framed {
             camera.current = camera.target;

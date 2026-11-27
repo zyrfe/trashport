@@ -44,6 +44,8 @@ pests = { path = "crates/pests" }
 profile = { path = "crates/profile" }
 research = { path = "crates/research" }
 rooms = { path = "crates/rooms" }
+scenario = { path = "crates/scenario" }
+guide = { path = "crates/guide" }
 peons = { path = "crates/peons" }
 ships = { path = "crates/ships" }
 economy = { path = "crates/economy" }

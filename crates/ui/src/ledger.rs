@@ -1,6 +1,9 @@
-//! The ledger: sales per product (units, revenue, cost, profit, margin),
-//! then landing fees, staff wages, restocking, building, hiring fees and
-//! refunds, with totals.
+//! The ledger: sales per product (units, revenue, cost, profit, margin,
+//! meals refunded), then landing fees, staff wages and stock lost to the
+//! operating profit; then stock used, restocking, building, room
+//! designation, hiring fees, research funding, bulldozing refunds, class
+//! grants and guide rewards to the net cash flow. The lines sum to both
+//! totals.
 //! Switchable between today, yesterday and all time. Opened from the HUD.
 
 use bevy::prelude::*;
@@ -204,6 +207,13 @@ pub fn ledger_rows(period: &LedgerPeriod, data: &GameData) -> Vec<LedgerRow> {
         } else {
             totals.units_sold.to_string()
         };
+        // Meals paid for and left uneaten were refunded: already off the
+        // sales figures, but worth knowing about.
+        let name = if totals.refunded > 0 {
+            format!("{name} ({} refunded)", totals.refunded)
+        } else {
+            name
+        };
         rows.push(LedgerRow::Good {
             name,
             refused: totals.refused,
@@ -234,12 +244,32 @@ pub fn ledger_rows(period: &LedgerPeriod, data: &GameData) -> Vec<LedgerRow> {
     };
     rows.push(line("Landing fees", "", period.landing_fees, false));
     rows.push(line("Staff wages", "paid at each day's end", -period.wages, false));
+    let spoilage = period.spoilage();
+    if spoilage.0 != 0 {
+        rows.push(line(
+            "Stock lost",
+            "eaten by pests or cooked and left, at wholesale",
+            -spoilage,
+            false,
+        ));
+    }
     rows.push(line(
         "Operating profit",
-        "sales profit + landing fees - wages",
+        "sales profit + landing fees - wages - stock lost",
         period.operating_profit(),
         true,
     ));
+    // Goods sold or lost were paid for when they were ordered: add them back
+    // so the lines below sum to the cash that moved.
+    let used = cost + spoilage;
+    if used.0 != 0 {
+        rows.push(line(
+            "Stock used",
+            "sold or lost; paid for under restocking",
+            used,
+            false,
+        ));
+    }
     rows.push(line(
         "Restocking",
         "goods bought at wholesale",
@@ -247,8 +277,20 @@ pub fn ledger_rows(period: &LedgerPeriod, data: &GameData) -> Vec<LedgerRow> {
         false,
     ));
     rows.push(line("Building", "", -period.building, false));
+    if period.rooms.0 != 0 {
+        rows.push(line("Room designation", "cost per tile", -period.rooms, false));
+    }
     rows.push(line("Hiring fees", "", -period.hiring, false));
+    if period.research.0 != 0 {
+        rows.push(line("Research funding", "paid hourly", -period.research, false));
+    }
     rows.push(line("Bulldozing refunds", "", period.refunds, false));
+    if period.grants.0 != 0 {
+        rows.push(line("Class grants", "", period.grants, false));
+    }
+    if period.rewards.0 != 0 {
+        rows.push(line("Guide rewards", "for goals reached", period.rewards, false));
+    }
     rows.push(line(
         "Net cash flow",
         "everything in and out of the wallet",
@@ -417,4 +459,61 @@ pub(crate) fn update_ledger(
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use protocol::economy::GoodTotals;
+
+    /// Every line counts: the lines above each total add up to it.
+    #[test]
+    fn the_lines_add_up_to_both_totals() {
+        let period = LedgerPeriod {
+            goods: vec![GoodTotals {
+                good: "sludge_fizz".into(),
+                units_sold: 10,
+                revenue: Money::credits(30),
+                cost: Money::credits(12),
+                refused: 3,
+                spoiled: 2,
+                spoilage: Money::credits(2),
+                refunded: 1,
+            }],
+            landing_fees: Money::credits(40),
+            restock: Money::credits(50),
+            building: Money::credits(100),
+            refunds: Money::credits(20),
+            wages: Money::credits(25),
+            hiring: Money::credits(60),
+            research: Money::credits(15),
+            grants: Money::credits(500),
+            rooms: Money::credits(80),
+            rewards: Money::credits(150),
+        };
+        let rows = ledger_rows(&period, &GameData::default());
+        let mut running = period.gross_profit();
+        let mut totals = Vec::new();
+        for row in &rows {
+            if let LedgerRow::Line {
+                label,
+                amount,
+                total,
+                ..
+            } = row
+            {
+                if *total {
+                    assert_eq!(running, *amount, "{label}");
+                    totals.push(label.clone());
+                } else {
+                    running += *amount;
+                }
+            }
+        }
+        assert_eq!(totals, ["Operating profit", "Net cash flow"]);
+        assert_eq!(running, period.net_cash());
+        assert!(rows.iter().any(
+            |row| matches!(row, LedgerRow::Good { name, .. } if name.ends_with("(1 refunded)"))
+        ));
+    }
 }

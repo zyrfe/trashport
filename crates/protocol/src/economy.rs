@@ -384,6 +384,9 @@ pub struct LedgerPeriod {
     /// Spent designating rooms: each room type's cost per tile.
     #[serde(default)]
     pub rooms: Money,
+    /// Rewards for the guide's goals (`protocol::guide`).
+    #[serde(default)]
+    pub rewards: Money,
 }
 
 impl LedgerPeriod {
@@ -436,15 +439,15 @@ impl LedgerPeriod {
 
     /// Trading profit: sales revenue minus cost of goods sold, plus landing
     /// fees, minus wages and stock lost to pests. Building, rooms, hiring
-    /// fees, research, grants and stock still on the shelves are not
-    /// counted.
+    /// fees, research, grants, guide rewards and stock still on the shelves
+    /// are not counted.
     pub fn operating_profit(&self) -> Money {
         self.gross_profit() + self.landing_fees - self.wages - self.spoilage()
     }
 
     /// Everything that came into the wallet.
     pub fn income(&self) -> Money {
-        self.revenue() + self.landing_fees + self.refunds + self.grants
+        self.revenue() + self.landing_fees + self.refunds + self.grants + self.rewards
     }
 
     /// Everything that left the wallet. Spoilage is not here: the stock was

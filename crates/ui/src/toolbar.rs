@@ -7,8 +7,7 @@
 //! - With a room selected, objects that would meet one of its unmet
 //!   requirements are marked "Needed".
 //! - The Rooms tool lists the room types with their description and cost
-//!   per tile, and above them its options: designate or shrink, the bay
-//!   shortcut, and which side is the bay's open front.
+//!   per tile, with controls for designation, shrinking, doors and bays.
 
 use std::collections::BTreeSet;
 
@@ -79,7 +78,7 @@ fn tool_hint(active: &ActiveTool) -> &'static str {
             "Click to demolish an object, wall, doorway, or floor tile. Drag along a wall or across floor tiles. Half refunded."
         }
         Tool::Select => {
-            "Click anything to inspect it.  WASD pan \u{00B7} Q/E orbit \u{00B7} wheel zoom \u{00B7} PgUp/PgDn level \u{00B7} V low walls"
+            "Click anything to inspect it.  WASD pan \u{00B7} Q/E orbit \u{00B7} wheel zoom \u{00B7} PgUp/PgDn level \u{00B7} V low walls \u{00B7} O overlay \u{00B7} G guide"
         }
     }
 }
@@ -279,7 +278,12 @@ pub(crate) fn on_toolbar_activate(
             Choice::Floor(id) => active.floor = *id,
             Choice::Wall(id) => active.wall = *id,
             Choice::Object(id) => active.object = Some(id.clone()),
-            Choice::Room(id) => room_tool.kind = Some(id.clone()),
+            Choice::Room(id) => {
+                room_tool.kind = Some(id.clone());
+                if room_tool.mode == RoomMode::Door {
+                    room_tool.mode = RoomMode::Designate;
+                }
+            }
         }
     }
     if let Ok(option) = options.get(entity) {
@@ -307,7 +311,9 @@ pub(crate) fn update_tool_hint(
     if !active.is_changed() && !room_tool.is_changed() {
         return;
     }
-    let line = if active.tool == Tool::Rooms
+    let line = if active.doorway(&room_tool, &data).is_some() {
+        "Click a wall or grid edge to fit a sliding hatch. Right-click to finish.".to_owned()
+    } else if active.tool == Tool::Rooms
         && room_tool.mode == RoomMode::Designate
         && let Some(def) = room_tool.kind.as_deref().and_then(|id| data.room_type(id))
     {
@@ -434,6 +440,15 @@ pub(crate) fn rebuild_choices(
     if active.tool == Tool::Rooms {
         commands.entity(*options).with_children(|parent| {
             option_button(parent, "Designate", RoomOption::Mode(RoomMode::Designate));
+            if let Some(door) = buildtools::room_tool::doorway_wall(&data).and_then(|id| data.wall(id))
+            {
+                let price = Money::credits(door.cost).whole();
+                option_button(
+                    parent,
+                    &format!("🚪 Place Door · {price}"),
+                    RoomOption::Mode(RoomMode::Door),
+                );
+            }
             option_button(parent, "\u{2702} Shrink", RoomOption::Mode(RoomMode::Shrink));
             parent.spawn((
                 Node {
@@ -446,7 +461,7 @@ pub(crate) fn rebuild_choices(
                 Pickable::IGNORE,
             ));
             option_button(parent, "\u{1F3D7} Bay: floor + walls", RoomOption::Bay);
-            parent.spawn(text_colored("Open front", SMALL, 600, TEXT));
+            parent.spawn(text_colored("Front", SMALL, 600, TEXT));
             for (side, label) in [
                 (Side::North, "N"),
                 (Side::East, "E"),

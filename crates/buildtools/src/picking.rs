@@ -13,7 +13,7 @@ use view::{Pickable3d, WallDisplay, picking::ray_box};
 use crate::Gesture;
 
 #[derive(SystemParam)]
-pub(super) struct BulldozeTargets<'w, 's> {
+pub(super) struct ConstructionPicker<'w, 's> {
     objects: Query<
         'w,
         's,
@@ -30,8 +30,28 @@ pub(super) struct BulldozeTargets<'w, 's> {
     walls: Res<'w, WallDisplay>,
 }
 
-impl BulldozeTargets<'_, '_> {
-    pub(super) fn command(
+impl ConstructionPicker<'_, '_> {
+    /// An existing wall face takes precedence over the grid edge beneath the cursor.
+    pub(super) fn door_edge(&self, cursor: &CursorOnPlane) -> Option<Edge> {
+        if let Some((_, edge)) = self.wall_at_cursor(cursor) {
+            return Some(edge);
+        }
+        let point = cursor.point?;
+        TilePos::from_world(point, cursor.level)
+            .edges()
+            .into_iter()
+            .min_by(|a, b| {
+                a.center()
+                    .distance_squared(point)
+                    .total_cmp(&b.center().distance_squared(point))
+            })
+    }
+
+    fn wall_at_cursor(&self, cursor: &CursorOnPlane) -> Option<(f32, Edge)> {
+        wall_hit(&self.grid, cursor.level, self.walls.height(), cursor.ray?)
+    }
+
+    pub(super) fn bulldoze_command(
         &self,
         cursor: &CursorOnPlane,
         pressed: bool,
@@ -64,16 +84,7 @@ impl BulldozeTargets<'_, '_> {
             let Target::Edge(end) = target else {
                 return None;
             };
-            let aligned = start.level == end.level
-                && start.axis == end.axis
-                && match start.axis {
-                    EdgeAxis::X => start.z == end.z,
-                    EdgeAxis::Z => start.x == end.x,
-                };
-            let (first, last) = (start.min(end), start.max(end));
-            return aligned.then(|| BuildCommand::RemoveWalls {
-                run: WallRun::between(first.start(), last.end()),
-            });
+            return aligned_run(start, end).map(|run| BuildCommand::RemoveWalls { run });
         }
         let Target::Tile(tile) = target else {
             return None;
@@ -99,8 +110,7 @@ impl BulldozeTargets<'_, '_> {
                     Some((bounds.hit(transform, ray)?, entity, object))
                 })
                 .min_by(|a, b| a.0.total_cmp(&b.0));
-            if let Some((distance, edge)) =
-                wall_hit(&self.grid, cursor.level, self.walls.height(), ray)
+            if let Some((distance, edge)) = self.wall_at_cursor(cursor)
                 && object.is_none_or(|(object_distance, ..)| distance < object_distance)
             {
                 return Some(Target::Edge(edge));
@@ -117,6 +127,17 @@ impl BulldozeTargets<'_, '_> {
         }
         tile.map(Target::Tile)
     }
+}
+
+/// A straight run including both pointed-at edges.
+pub(super) fn aligned_run(start: Edge, end: Edge) -> Option<WallRun> {
+    let aligned = start.level == end.level
+        && start.axis == end.axis
+        && match start.axis {
+            EdgeAxis::X => start.z == end.z,
+            EdgeAxis::Z => start.x == end.x,
+        };
+    aligned.then(|| WallRun::between(start.min(end).start(), start.max(end).end()))
 }
 
 /// Wall meshes are batched per chunk. Test only chunks intersected by the ray,

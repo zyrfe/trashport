@@ -141,6 +141,8 @@ pub fn load_game_data(root: &Path) -> Result<GameData, ContentError> {
         research: load_ron(&dir.join("research.ron"))?,
         profile: load_ron(&dir.join("port_classes.ron"))?,
         rooms: load_ron(&dir.join("rooms.ron"))?,
+        scenarios: load_ron(&dir.join("scenarios.ron"))?,
+        guide: load_ron(&dir.join("guide.ron"))?,
     };
     validate(&data).map_err(|message| ContentError { path: dir, message })?;
     Ok(data)
@@ -224,6 +226,23 @@ fn validate(data: &GameData) -> Result<(), String> {
             return Err(format!("species `{}` needs a positive walk_speed", def.id));
         }
     }
+    // Scenarios and the guide are checked against the build and game rules
+    // by their own crates when a game starts; here only their ids.
+    unique(
+        "scenario",
+        data.scenarios.scenarios.iter().map(|d| d.id.as_str()),
+    )?;
+    if data.scenario(protocol::scenario::EMPTY).is_none() {
+        return Err(format!(
+            "scenarios.ron needs the `{}` scenario",
+            protocol::scenario::EMPTY
+        ));
+    }
+    unique(
+        "guide chapter",
+        data.guide.chapters.iter().map(|d| d.id.as_str()),
+    )?;
+    unique("guide step", data.guide.steps.iter().map(|d| d.id.as_str()))?;
     Ok(())
 }
 

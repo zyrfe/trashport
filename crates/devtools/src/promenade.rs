@@ -16,14 +16,14 @@
 //! ([`crate::mess::DemoServerPlugin`]) lifts the research locks and grants
 //! the money, through its dev-only path, and says so in the log.
 
-use buildtools::room_tool::{bay_commands, bay_doorway};
+use buildtools::room_tool::{bay_commands, bay_doorway, doorway_wall};
 use protocol::build::BuildCommand;
-use protocol::coords::{Rotation, TilePos, TileRect, Vertex, WallRun};
+use protocol::coords::{Rotation, TilePos, TileRect};
 use protocol::defs::GameData;
 use protocol::economy::Money;
 use protocol::jobs::StaffRole;
 use protocol::peons::StaffCommand;
-use protocol::rooms::{RoomCommand, Side, bay_walls};
+use protocol::rooms::{RoomCommand, Side, bay_walls_with};
 
 /// A good camera focus for the promenade, in tiles.
 pub const PROMENADE_FOCUS: (f32, f32) = (71.0, 69.0);
@@ -212,17 +212,7 @@ pub fn promenade_build(data: &GameData) -> Vec<BuildCommand> {
             if !bay.closed {
                 open.push(Side::South);
             }
-            commands.extend(bay_walls(bay.rect, wall, &open, door));
-            if let (Some(door), Some(doorway)) = (door, buildtools::room_tool::doorway_wall(data)) {
-                commands.push(BuildCommand::PlaceWalls {
-                    run: WallRun {
-                        start: Vertex::new(bay.rect.min_x + door.offset as i32, bay.rect.max_z + 1, 0),
-                        axis: protocol::coords::EdgeAxis::X,
-                        len: door.width,
-                    },
-                    wall: doorway,
-                });
-            }
+            commands.extend(bay_walls_with(bay.rect, wall, doorway_wall(data), &open, door));
         } else {
             commands.extend(bay_commands(
                 def,

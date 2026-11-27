@@ -634,6 +634,9 @@ pub enum MoneyReason {
     ResearchFunding,
     /// The cash grant for reaching a port class.
     ClassGrant(ClassRank),
+    /// The reward for a step of the guide (`protocol::guide`). Booked under
+    /// `rewards`.
+    GuideReward,
 }
 
 /// Which way the money goes.

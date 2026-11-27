@@ -19,6 +19,10 @@ struct Args {
     /// Quit after this many seconds.
     #[arg(long, value_name = "SECONDS")]
     exit_after: Option<f32>,
+    /// Start a new game from this scenario in assets/data/scenarios.ron,
+    /// with the guide, such as `inherited_station`. An empty lot without.
+    #[arg(long)]
+    scenario: Option<String>,
 }
 
 fn main() -> AppExit {
@@ -29,7 +33,10 @@ fn main() -> AppExit {
         log: true,
         exit_after: args.exit_after.map(Duration::from_secs_f32),
     };
-    let app = server_app(&options);
+    let mut app = server_app(&options);
+    if let Some(id) = args.scenario {
+        app.insert_resource(sim::scenario::StartingScenario::new_game(id));
+    }
     run(app, &AtomicBool::new(false), options.exit_after, |result| {
         if let Err(err) = result {
             eprintln!("{err}");

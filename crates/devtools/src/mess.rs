@@ -7,7 +7,8 @@
 //!   through the ledger. Both are dev-only and logged.
 //! - [`MessPlugin`] (`--demo-mess`): fast-forwards the mess for screenshots.
 //!   Once the demo's shop stands, it seeds grime in rings round the shop's
-//!   open front (every stage, with soft edges) and on the upstairs floor,
+//!   open front (every stage, with soft edges), an encrusted patch beside
+//!   them, and grime on the upstairs floor,
 //!   scatters litter, fills a bin, wears a cabinet out so the wear rules
 //!   break it, and plants one discovered nest. Everything goes through the
 //!   real resources and components, so the normal rules take it from there:
@@ -389,6 +390,23 @@ fn seed_mess(
             }
         }
     }
+    // An old, encrusted patch west of the middle, left grimy for days:
+    // ordinary mopping will not shift it.
+    let mut crusted = 0;
+    for z in (cz as i32 - 3)..=(cz as i32 + 3) {
+        for x in (cx as i32 - 10)..=(cx as i32 - 6) {
+            let tile = TilePos::new(x, z, 0);
+            let edge = ((x * 5 + z * 3) % 4) == 0 && (x == cx as i32 - 10 || z.abs_diff(cz as i32) == 3);
+            if edge {
+                continue;
+            }
+            fields.set(FieldKind::Crust, tile, protocol::grime::ENCRUSTED + 4);
+            let grime = fields.get(FieldKind::Grime, tile).max(protocol::grime::ENCRUSTED_GRIME + 20);
+            fields.set(FieldKind::Grime, tile, grime);
+            crusted += 1;
+        }
+    }
+    info!("demo-mess: {crusted} tiles encrusted (dev only)");
     // Exhaust grime on the landing pad, heaviest under the berth.
     for (_, object, _) in &sorted {
         if kind_of(object) != Some(ObjectKind::LandingPad) {

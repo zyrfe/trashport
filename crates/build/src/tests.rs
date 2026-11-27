@@ -49,6 +49,7 @@ fn data() -> GameData {
                 cost: 40,
                 passable: false,
                 model: None,
+                hatch_panel: None,
             },
             WallDef {
                 id: "doorway".into(),
@@ -57,6 +58,7 @@ fn data() -> GameData {
                 cost: 60,
                 passable: true,
                 model: Some("door_frame".into()),
+                hatch_panel: None,
             },
         ],
         maps: vec![MapDef {

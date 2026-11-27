@@ -3,7 +3,7 @@
 //! outline, and see-through walls where a bay would put them up.
 
 use bevy::prelude::*;
-use protocol::coords::{TileRect, WALL_HEIGHT, WALL_THICKNESS, level_floor_y};
+use protocol::coords::{Edge, TileRect, WALL_THICKNESS, level_floor_y};
 use protocol::rooms::Room;
 use view::mesh::{FLOOR_TOP, Faces, MeshBuilder, linear};
 
@@ -42,10 +42,11 @@ fn with_alpha(mut color: [f32; 4], alpha: f32) -> [f32; 4] {
 pub(crate) fn update_room_ghost(
     mut commands: Commands,
     preview: Res<RoomPreview>,
+    display: Res<view::WallDisplay>,
     mut meshes: ResMut<Assets<Mesh>>,
     ghost: Single<(Entity, &mut Visibility), With<RoomGhost>>,
 ) {
-    if !preview.is_changed() {
+    if !preview.is_changed() && !display.is_changed() {
         return;
     }
     let (entity, mut visibility) = ghost.into_inner();
@@ -78,13 +79,11 @@ pub(crate) fn update_room_ghost(
         };
         outline(&mut mesh, rect, edge);
     }
-    let half = WALL_THICKNESS * 0.5 + 0.03;
     for (edge, ok) in &preview.walls {
         let color = if *ok { with_alpha(tint, 0.35) } else { INVALID };
-        let (a, b) = (edge.start().world(), edge.end().world());
-        let min = a.min(b) - Vec3::new(half, 0.0, half);
-        let max = a.max(b) + Vec3::new(half, WALL_HEIGHT, half);
-        mesh.cuboid(min, max, color, Faces::NO_BOTTOM);
+        wall_segment(
+            &mut mesh, *edge, Some(*edge) == preview.door, display.height(), color,
+        );
     }
     if mesh.is_empty() {
         *visibility = Visibility::Hidden;
@@ -94,6 +93,30 @@ pub(crate) fn update_room_ghost(
     commands
         .entity(entity)
         .insert(Mesh3d(meshes.add(mesh.build())));
+}
+
+/// Doorways show their two jambs and lintel even over an existing solid wall.
+pub(super) fn wall_segment(
+    mesh: &mut MeshBuilder,
+    edge: Edge,
+    door: bool,
+    height: f32,
+    color: [f32; 4],
+) {
+    let half = WALL_THICKNESS * 0.5 + 0.02;
+    let (a, b) = (edge.start().world(), edge.end().world());
+    let min = a - Vec3::new(half, 0.0, half);
+    let max = b + Vec3::new(half, height + 0.05, half);
+    if door {
+        let span = (b - a) * 0.95;
+        let lintel_y = min.y + height * 0.73;
+        let jamb_top = max.with_y(lintel_y);
+        mesh.cuboid(min, jamb_top - span, color, Faces::NO_BOTTOM);
+        mesh.cuboid(min + span, jamb_top, color, Faces::NO_BOTTOM);
+        mesh.cuboid(min.with_y(lintel_y), max, color, Faces::NO_BOTTOM);
+    } else {
+        mesh.cuboid(min, max, color, Faces::NO_BOTTOM);
+    }
 }
 
 /// A thin raised border round `rect`.

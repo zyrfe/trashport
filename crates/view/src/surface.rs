@@ -3,13 +3,16 @@
 //! overlay.
 //!
 //! Grime is one shader approach for every floor and the ground: each level
-//! has a data texture with one texel per tile (`R8Unorm`, the size of the
-//! site), filled from the replicated grime field. The shader reads it with
+//! has a data texture with one texel per tile (`Rg8Unorm`, the size of the
+//! site), filled from the replicated grime field in red and whether the tile
+//! is encrusted (from the crust field) in green. The shader reads it with
 //! bilinear filtering through a small domain warp, so stages blend softly
-//! across tiles instead of forming a checkerboard. All floor chunks of a
-//! level share one material, so they still batch. Only chunks named by a
-//! change message are copied into the texture, and the texture is uploaded
-//! at most a few times a second. A 512 by 512 level is a 256 KB texture.
+//! across tiles instead of forming a checkerboard, and draws encrusted tiles
+//! as a caked, cracked crust, unlike the dark grease of filthy ones. All
+//! floor chunks of a level share one material, so they still batch. Only
+//! chunks named by a change message are copied into the texture, and the
+//! texture is uploaded at most a few times a second. A 512 by 512 level is
+//! a 512 KB texture.
 //!
 //! The overlay works the same way with a second texture per level (`Rg8`:
 //! value and coverage), filled from whichever [`OverlayChannel`] is chosen.
@@ -26,7 +29,7 @@ use camera::ViewLevel;
 use fields::{FieldChunkChanged, Fields};
 use protocol::coords::{CHUNK_AREA, ChunkKey, Level, TilePos};
 use protocol::fields::FieldKind;
-use protocol::grime::{GRIME_DUSTY, GRIME_FILTHY, GRIME_GRIMY};
+use protocol::grime::{GRIME_DUSTY, GRIME_FILTHY, GRIME_GRIMY, is_encrusted};
 use protocol::site::Site;
 
 /// The shader's asset path.
@@ -236,7 +239,7 @@ pub(crate) fn setup_surfaces(
     );
     let overlay_on = if overlay.channel.is_some() { 1.0 } else { 0.0 };
     for _ in 0..site.levels.max(1) {
-        let grime = images.add(data_image(size, TextureFormat::R8Unorm, &[0]));
+        let grime = images.add(data_image(size, TextureFormat::Rg8Unorm, &[0, 0]));
         let overlay_image = images.add(data_image(size, TextureFormat::Rg8Unorm, &[0, 0]));
         let rooms = images.add(data_image(size, TextureFormat::Rgba8UnormSrgb, &[0, 0, 0, 0]));
         let floor = materials.add(SurfaceMaterial {
@@ -363,6 +366,13 @@ pub(crate) fn swap_surface_materials(
     }
 }
 
+/// The grime texture's second channel for a tile's crust: full when the
+/// tile is encrusted, empty otherwise. Only the threshold is drawn, and
+/// replication keeps clients on the right side of it.
+pub fn crust_texel(crust: u8) -> u8 {
+    if is_encrusted(crust) { 255 } else { 0 }
+}
+
 /// Copies tile values of `chunks` into a level texture with one byte per
 /// tile per channel, reading each tile with `value`.
 pub fn write_chunks(
@@ -468,9 +478,9 @@ pub(crate) fn update_field_textures(
         // New textures: everything stored so far.
         state.filled_for = Some(shape);
         state.overlay_drawn = None;
-        for kind in [FieldKind::Grime, FieldKind::Litter] {
+        for kind in [FieldKind::Grime, FieldKind::Litter, FieldKind::Crust] {
             for key in fields.chunk_keys(kind) {
-                if kind == FieldKind::Grime {
+                if kind != FieldKind::Litter {
                     state.grime.insert(key);
                 }
                 state.overlay.insert(key);
@@ -478,7 +488,7 @@ pub(crate) fn update_field_textures(
         }
     }
     for change in changed.read() {
-        if change.kind == FieldKind::Grime {
+        if change.kind != FieldKind::Litter {
             state.grime.insert(change.chunk);
         }
         state.overlay.insert(change.chunk);
@@ -528,8 +538,10 @@ pub(crate) fn update_field_textures(
         {
             for key in grime {
                 let chunk = values(FieldKind::Grime, key);
-                write_chunks(&mut image, surfaces.size, 1, [key], |tile| {
-                    [chunk[tile.local_index()], 0]
+                let crust = values(FieldKind::Crust, key);
+                write_chunks(&mut image, surfaces.size, 2, [key], |tile| {
+                    let i = tile.local_index();
+                    [chunk[i], crust_texel(crust[i])]
                 });
             }
         }
@@ -581,6 +593,15 @@ mod tests {
         assert_eq!(data[39], 8);
         assert_eq!(data[40 * 31 + 39], 8);
         assert_eq!(data[40 * 32 + 39], 0, "chunk (1, 0) ends at z = 31");
+    }
+
+    #[test]
+    fn only_encrusted_tiles_show_crust() {
+        use protocol::grime::ENCRUSTED;
+        assert_eq!(crust_texel(0), 0);
+        assert_eq!(crust_texel(ENCRUSTED - 1), 0);
+        assert_eq!(crust_texel(ENCRUSTED), 255);
+        assert_eq!(crust_texel(255), 255);
     }
 
     #[test]

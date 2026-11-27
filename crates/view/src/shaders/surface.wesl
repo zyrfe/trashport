@@ -1,8 +1,9 @@
 // Floors and the ground: the standard PBR material with, on top faces,
 // subtle tile patterns per floor type, grime read from the level's grime
 // texture (one texel per tile, sampled bilinearly through a little domain
-// warp so stages blend softly across tiles), and an optional tile field
-// overlay drawn as a heat map.
+// warp so stages blend softly across tiles; red is the grime value, green
+// whether the tile is encrusted), and an optional tile field overlay drawn
+// as a heat map, hatched where tiles are encrusted.
 //
 // The floor pattern comes in through uv.x (0 none, 1 concrete, 2 tiles,
 // 3 metal, 4 lino). Everything is computed in uniform control flow and
@@ -50,6 +51,28 @@ fn vnoise(p: vec2<f32>) -> f32 {
     let c = hash2(i + vec2<f32>(0.0, 1.0));
     let d = hash2(i + vec2<f32>(1.0, 1.0));
     return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+// Cellular noise: the distance to the nearest cell point, and how much
+// further the second nearest is (small along the cracks between cells).
+fn cells(p: vec2<f32>) -> vec2<f32> {
+    let i = floor(p);
+    let f = fract(p);
+    var d1 = 8.0;
+    var d2 = 8.0;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let g = vec2<f32>(f32(x), f32(y));
+            let o = vec2<f32>(hash2(i + g), hash2(i + g + vec2<f32>(31.7, 17.3)));
+            let r = g + o - f;
+            let d = dot(r, r);
+            let closer = d < d1;
+            d2 = select(min(d2, d), d1, closer);
+            d1 = select(d1, d, closer);
+        }
+    }
+    let n1 = sqrt(d1);
+    return vec2<f32>(n1, sqrt(d2) - n1);
 }
 
 fn fbm(p: vec2<f32>) -> f32 {
@@ -157,7 +180,10 @@ fn fragment(
     // Grime: a softly warped bilinear read of the tile values.
     let warp = vec2<f32>(vnoise(xz * 1.3), vnoise(xz * 1.3 + vec2<f32>(19.1, 7.3))) - 0.5;
     let guv = (xz + warp * 0.7 - surface.area.xy) / surface.area.zw;
-    let g = textureSampleLevel(grime_texture, grime_sampler, guv, 0.0).r * in_area(guv);
+    let grime_texel = textureSampleLevel(grime_texture, grime_sampler, guv, 0.0) * in_area(guv);
+    let g = grime_texel.r;
+    // Encrusted: 1 inside an encrusted tile, fading over its edge.
+    let crust_cover = smoothstep(0.3, 0.75, grime_texel.g);
     let s = surface.stages;
     let n1 = fbm(xz * 1.9);
     let n2 = vnoise(xz * vec2<f32>(9.0, 2.5) + n1 * 3.0);
@@ -184,6 +210,23 @@ fn fragment(
         0.55,
         filth * strength * 0.6,
     );
+    // Encrusted: dried, caked crud in pale khaki plates with dark cracks
+    // between them and a ragged edge, matte where filth is greasy, so it
+    // reads as old dirt that a mop will not shift.
+    let plates = cells(xz * 3.1 + warp * 0.8);
+    let crack = 1.0 - smoothstep(0.02, 0.075, plates.y);
+    let ragged = smoothstep(0.25, 0.6, crust_cover + (n1 - 0.5) * 0.7);
+    let crust = ragged * strength;
+    let flake = hash2(floor(xz * 3.1 + warp * 0.8 + plates.x * 0.01) + vec2<f32>(3.0, 11.0));
+    let crust_color = mix(vec3<f32>(0.33, 0.27, 0.15), vec3<f32>(0.47, 0.40, 0.26), flake)
+        * (0.85 + 0.3 * plates.x);
+    color = mix(color, crust_color, crust * 0.92);
+    color = mix(color, vec3<f32>(0.05, 0.035, 0.02), crust * crack * 0.85);
+    pbr_input.material.perceptual_roughness = mix(
+        pbr_input.material.perceptual_roughness,
+        0.97,
+        crust,
+    );
 
     // The overlay: a heat map from green (clean) to red (bad), where the
     // overlay texture has coverage.
@@ -202,6 +245,10 @@ fn fragment(
     color = mix(color, mix(grey * 0.6, heat, 0.78), covered);
     let cell_edge = grid_line(xz, 1.0, 0.02) * covered * 0.25;
     color = color * (1.0 - cell_edge);
+    // Encrusted tiles are hatched in the overlay: they need a deep clean.
+    let stripe = abs(fract((xz.x + xz.y) * 2.5) - 0.5);
+    let hatch = (1.0 - smoothstep(0.12, 0.18, stripe)) * crust_cover * covered / max(weight, 0.01);
+    color = mix(color, vec3<f32>(0.32, 0.05, 0.42), clamp(hatch, 0.0, 1.0) * 0.85);
 
     pbr_input.material.base_color = vec4<f32>(color, pbr_input.material.base_color.a);
     var out: FragmentOutput;

@@ -123,6 +123,8 @@ pub enum Field {
     SlotPrice(usize),
     SlotProfit(usize),
     SlotFair(usize),
+    /// Customers who refused the slot's good today, when any did.
+    SlotRefused(usize),
     SlotAuto(usize),
     PumpFuel,
     PumpPrice,
@@ -135,6 +137,8 @@ pub enum Field {
     ShipFuel,
     ShipCrew,
     ShipMood,
+    /// Why the ship got no fuel, or not all it wanted.
+    ShipWhy,
     ShipFee,
     PeonActivity,
     PeonNeed(Need),
@@ -168,7 +172,16 @@ pub enum ShowWhen {
     Patron,
     /// The peon is a clerk or cook, who work in a room.
     RoomStaff,
+    /// Customers cannot reach the object.
+    Unreachable,
+    /// The ship has a reason to give for its fuel.
+    ShipWhy,
 }
+
+/// The box round a slot's fair price, which turns red while the price is
+/// above it.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SlotWarnBox(pub usize);
 
 /// The fill of a bar, refreshed like [`Field`].
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
@@ -486,7 +499,24 @@ fn slot_block(index: usize) -> impl Bundle {
                     field(Field::SlotProfit(index), SMALL, 700, GOOD),
                 ],
             ),
-            field(Field::SlotFair(index), SMALL, 600, MUTED),
+            (
+                Node {
+                    flex_direction: FlexDirection::Column,
+                    row_gap: px(2),
+                    padding: UiRect::axes(px(8), px(4)),
+                    border: UiRect::all(px(1.5)),
+                    border_radius: BorderRadius::all(px(7)),
+                    ..default()
+                },
+                BackgroundColor(Color::NONE),
+                BorderColor::all(Color::NONE),
+                SlotWarnBox(index),
+                Pickable::IGNORE,
+                children![
+                    field(Field::SlotFair(index), 15.0, 700, MUTED),
+                    field(Field::SlotRefused(index), 15.0, 700, BAD),
+                ],
+            ),
             (
                 row(8.0),
                 Pickable::IGNORE,
@@ -530,6 +560,30 @@ fn status_block() -> impl Bundle {
                 children![
                     text_colored("\u{26A0} OUT OF ORDER", BODY, 800, TEXT),
                     field(Field::Breakdown, BODY, 600, TEXT),
+                ],
+            ),
+            (
+                Node {
+                    flex_direction: FlexDirection::Column,
+                    row_gap: px(4),
+                    padding: UiRect::all(px(10)),
+                    border: UiRect::all(px(1.5)),
+                    border_radius: BorderRadius::all(px(10)),
+                    display: Display::None,
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(0.36, 0.14, 0.52, 0.55)),
+                BorderColor::all(Color::srgba(0.85, 0.7, 1.0, 0.8)),
+                ShowWhen::Unreachable,
+                Pickable::IGNORE,
+                children![
+                    text_colored("\u{1F6A7} CAN'T BE REACHED", BODY, 800, TEXT),
+                    text_colored(
+                        "Customers have no way to the front of it. Open a way in: take down a wall or fit a door.",
+                        SMALL + 0.5,
+                        600,
+                        TEXT
+                    ),
                 ],
             ),
             (
@@ -713,6 +767,18 @@ fn rebuild_inspector(
             parent.spawn(bar(WIDTH - 34.0, WARN, BarFill::ShipFuel));
             parent.spawn(label_value("Crew ashore", Field::ShipCrew));
             parent.spawn(label_value("Outcome", Field::ShipMood));
+            parent.spawn((
+                Node {
+                    padding: UiRect::axes(px(10), px(6)),
+                    border_radius: BorderRadius::all(px(8)),
+                    display: Display::None,
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(0.55, 0.1, 0.07, 0.45)),
+                ShowWhen::ShipWhy,
+                Pickable::IGNORE,
+                children![field(Field::ShipWhy, SMALL + 0.5, 650, TEXT)],
+            ));
             parent.spawn(label_value("Landing fee paid", Field::ShipFee));
         }
         PanelShape::Peon { .. } => {
@@ -819,9 +885,17 @@ fn refresh_fields(
         Has<OutOfOrder>,
         Option<&StaffMember>,
     )>,
-    (nests, room_names): (Query<&Nest>, Query<&Room>),
+    (nests, room_names, ledger, unreachable): (
+        Query<&Nest>,
+        Query<&Room>,
+        Option<Res<protocol::economy::Ledger>>,
+        Option<Res<view::reach::Unreachable>>,
+    ),
     mut fields: Query<(&Field, &FieldBase, &mut Text, &mut TextColor)>,
-    mut bars: Query<(&BarFill, &mut Node, &mut BackgroundColor), Without<ShowWhen>>,
+    (mut bars, mut warn_boxes): (
+        Query<(&BarFill, &mut Node, &mut BackgroundColor), (Without<ShowWhen>, Without<SlotWarnBox>)>,
+        Query<(&SlotWarnBox, &mut BackgroundColor, &mut BorderColor), (Without<ShowWhen>, Without<BarFill>)>,
+    ),
     mut blocks: Query<(&ShowWhen, &mut Node), Without<BarFill>>,
     mut toggles: Query<(&AutoRestockToggle, &mut Styled)>,
 ) {
@@ -830,6 +904,12 @@ fn refresh_fields(
     let (bin, condition, breakdown, broken, staff) =
         status.get(entity).unwrap_or((None, None, None, false, None));
     let nest = nests.get(entity).ok();
+    let cut_off = unreachable.as_ref().is_some_and(|u| u.contains(entity));
+    let ship_why = ships
+        .get(entity)
+        .ok()
+        .map(|(_, ship)| ship_reason(ship, &stocks, &objects, &data))
+        .unwrap_or_default();
     for (when, mut node) in &mut blocks {
         let shown = match when {
             ShowWhen::Condition => condition.is_some(),
@@ -838,6 +918,8 @@ fn refresh_fields(
             ShowWhen::Staff => staff.is_some(),
             ShowWhen::Patron => staff.is_none(),
             ShowWhen::RoomStaff => staff.is_some_and(|m| !m.role.takes_jobs()),
+            ShowWhen::Unreachable => cut_off,
+            ShowWhen::ShipWhy => !ship_why.is_empty(),
         };
         let display = if shown { Display::Flex } else { Display::None };
         if node.display != display {
@@ -1004,6 +1086,22 @@ fn refresh_fields(
                 },
                 _ => String::new(),
             },
+            Field::SlotRefused(i) => {
+                let slot = stock.and_then(|s| s.slots.get(i));
+                let refused = slot
+                    .and_then(|slot| ledger.as_ref()?.today.good(&slot.good))
+                    .map_or(0, |totals| totals.refused);
+                match slot {
+                    Some(slot) if refused > 0 => {
+                        let name = data.good(&slot.good).map_or(slot.good.as_str(), |g| g.name.as_str());
+                        format!(
+                            "\u{1F4B8} {refused} customer{} refused {name} today",
+                            if refused == 1 { "" } else { "s" }
+                        )
+                    }
+                    _ => String::new(),
+                }
+            }
             Field::SlotAuto(i) => {
                 stock
                     .and_then(|s| s.slots.get(i))
@@ -1115,6 +1213,7 @@ fn refresh_fields(
                 ship.mood.label().to_owned()
             }),
             Field::ShipFee => ship.map_or(String::new(), |ship| ship.fee_paid.to_string()),
+            Field::ShipWhy => ship_why.clone(),
             Field::PeonActivity => peon
                 .and_then(|(_, status)| status)
                 .map_or(String::new(), |status| status.activity.label().to_owned()),
@@ -1328,6 +1427,19 @@ fn refresh_fields(
         background.set_if_neq(BackgroundColor(tint));
     }
 
+    for (warn, mut background, mut border) in &mut warn_boxes {
+        let over = stock.and_then(|s| s.slots.get(warn.0)).is_some_and(|slot| {
+            slot_price(warn.0)
+                .is_some_and(|price| data.good(&slot.good).is_some_and(|g| price > g.fair_price))
+        });
+        let (fill, rim) = if over {
+            (Color::srgba(0.6, 0.12, 0.08, 0.35), Color::srgba(1.0, 0.5, 0.4, 0.7))
+        } else {
+            (Color::NONE, Color::NONE)
+        };
+        background.set_if_neq(BackgroundColor(fill));
+        border.set_if_neq(BorderColor::all(rim));
+    }
     for (toggle, mut style) in &mut toggles {
         let on = stock
             .and_then(|s| s.slots.get(toggle.0))
@@ -1335,6 +1447,48 @@ fn refresh_fields(
         if style.active != on {
             style.active = on;
         }
+    }
+}
+
+/// Why a ship got no fuel, or not all it wanted, from what the client can
+/// see: empty when it has nothing to explain.
+pub fn ship_reason(
+    ship: &Ship,
+    stocks: &Query<(Entity, &PlacedObject, &Stock)>,
+    objects: &Query<(&PlacedObject, Option<&Stock>)>,
+    data: &GameData,
+) -> String {
+    use protocol::ships::ShipMood;
+    match ship.mood {
+        ShipMood::NoFuel => {
+            let tanks = crate::notices::fuel_tanks(stocks.iter().map(|(_, _, s)| s), data);
+            let pumps = objects
+                .iter()
+                .filter(|(o, _)| {
+                    data.object(&o.def)
+                        .is_some_and(|d| d.kind == ObjectKind::FuelPump)
+                })
+                .count();
+            format!(
+                "\u{26FD} No fuel to sell: {}.",
+                crate::notices::no_fuel_reason(&tanks, pumps)
+            )
+        }
+        ShipMood::FuelTooExpensive => {
+            let fair = data
+                .goods
+                .iter()
+                .find(|g| g.kind == GoodKind::Fuel)
+                .map(|g| g.fair_price.amount());
+            match fair {
+                Some(fair) => format!(
+                    "\u{1F4B8} The captain would not pay the fuel price. Fair is about {fair} a litre."
+                ),
+                None => "\u{1F4B8} The captain would not pay the fuel price.".into(),
+            }
+        }
+        ShipMood::ShortOfFuel => "\u{26FD} The tanks ran dry while fuelling.".into(),
+        _ => String::new(),
     }
 }
 

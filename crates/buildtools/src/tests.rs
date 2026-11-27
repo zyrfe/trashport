@@ -129,6 +129,46 @@ fn wall_drag_snaps_to_corners_and_one_axis() {
 }
 
 #[test]
+fn a_room_door_click_replaces_the_wall_under_the_cursor() {
+    let mut app = app();
+    let area = rect(30, 30, 32, 32);
+    mirror_room(&mut app, 1, "restroom", area);
+    room_tool(&mut app, "restroom");
+    app.world_mut().resource_mut::<RoomTool>().mode = RoomMode::Door;
+    let edge = TilePos::new(31, 32, 0).south_edge();
+    let neighbor = TilePos::new(32, 32, 0).south_edge();
+    {
+        let mut grid = app.world_mut().resource_mut::<Grid>();
+        grid.set_wall(edge, WallId(2));
+        grid.set_wall(neighbor, WallId(2));
+    }
+    // The cursor ray reaches this face well above the floor behind it.
+    let (sent, rooms) = drag(&mut app, (30.2, 31.7), (30.2, 31.7));
+    assert!(rooms.is_empty());
+    assert_eq!(app.world().resource::<RoomPreview>().rect, None);
+    apply_click(&mut app, &sent);
+    let grid = app.world().resource::<Grid>();
+    assert_eq!(grid.wall(edge), WallId::DOORWAY);
+    assert_eq!(grid.wall(neighbor), WallId(2));
+    app.world_mut().write_message(WorldRightClick);
+    frame(&mut app, 30.2, 31.7, Mouse::Hold);
+    assert_eq!(app.world().resource::<RoomTool>().mode, RoomMode::Designate);
+    assert_eq!(app.world().resource::<ActiveTool>().tool, Tool::Rooms);
+    assert!(app.world().resource::<Preview>().command.is_none());
+}
+
+#[test]
+fn a_door_from_the_wall_palette_snaps_to_an_empty_grid_edge() {
+    let mut app = app();
+    select(&mut app, Tool::Wall);
+    app.world_mut().resource_mut::<ActiveTool>().wall = WallId::DOORWAY;
+    let (sent, _) = drag(&mut app, (10.96, 10.4), (10.96, 10.4));
+    apply_click(&mut app, &sent);
+    let edge = TilePos::new(10, 10, 0).east_edge();
+    assert_eq!(app.world().resource::<Grid>().wall(edge), WallId::DOORWAY);
+}
+
+#[test]
 fn object_click_places_rotated_and_centred() {
     let mut app = app();
     select(&mut app, Tool::Object);
@@ -718,19 +758,42 @@ fn an_enclosed_bay_gets_a_doorway_in_its_front() {
         tool.bay = true;
         tool.front = Side::East;
     }
+    // A doorway last selected in the Walls palette must not line the whole bay.
+    app.world_mut().resource_mut::<ActiveTool>().wall = WallId::DOORWAY;
     let (built, _) = drag(&mut app, (50.5, 50.5), (52.5, 52.5));
-    let edges: usize = built
-        .iter()
-        .filter_map(|c| match c {
-            BuildCommand::PlaceWalls { run, wall } => {
-                let passable = app.world().resource::<GameData>().wall(*wall).is_some_and(|w| w.passable);
-                (!passable).then_some(run.len as usize)
-            }
-            _ => None,
-        })
-        .sum();
-    // Twelve edges round a 3 by 3, less the one-tile doorway.
-    assert_eq!(edges, 11);
+    let preview = app.world().resource::<RoomPreview>();
+    assert_eq!(preview.walls.len(), 12);
+    assert!(preview.parts.contains(&("Walls", 11 * 40 + 60)));
+    let area = rect(50, 50, 52, 52);
+    let door = TilePos::new(52, 51, 0).east_edge();
+    for command in &built {
+        apply_click(&mut app, std::slice::from_ref(command));
+    }
+    let grid = app.world().resource::<Grid>();
+    for edge in Side::ALL.into_iter().flat_map(|side| side.run_of(area).edges()) {
+        assert_eq!(grid.wall(edge), if edge == door { WallId::DOORWAY } else { WallId(1) });
+    }
+}
+
+#[test]
+fn an_upper_bay_uses_its_new_floor_and_requires_a_landing_outside_its_door() {
+    let mut app = app();
+    room_tool(&mut app, "restroom");
+    app.world_mut().resource_mut::<RoomTool>().bay = true;
+    app.world_mut().resource_mut::<CursorOnPlane>().level = 1;
+    lay_floor(&mut app, rect(30, 30, 32, 33));
+    frame(&mut app, 30.5, 30.5, Mouse::Press);
+    frame(&mut app, 32.5, 32.5, Mouse::Hold);
+    let door = TilePos::new(31, 32, 1).south_edge();
+    assert!(app.world().resource::<RoomPreview>().walls.contains(&(door, false)));
+    assert!(!app.world().resource::<RoomPreview>().is_valid());
+    app.world_mut().resource_mut::<Grid>().set_floor(TilePos::new(31, 33, 1), FloorId(1));
+    let built = frame(&mut app, 32.5, 32.5, Mouse::Release);
+    assert!(app.world().resource::<RoomPreview>().walls.contains(&(door, true)));
+    for command in &built {
+        apply_click(&mut app, std::slice::from_ref(command));
+    }
+    assert_eq!(app.world().resource::<Grid>().wall(door), WallId::DOORWAY);
 }
 
 #[test]
@@ -760,6 +823,7 @@ fn the_room_ghost_draws_the_dragged_tiles() {
         .init_resource::<Assets<Mesh>>()
         .init_resource::<Assets<StandardMaterial>>()
         .init_resource::<RoomPreview>()
+        .init_resource::<view::WallDisplay>()
         .add_systems(Startup, ghost::spawn_room_ghost)
         .add_systems(Update, ghost::update_room_ghost);
     app.update();

@@ -381,7 +381,7 @@ fn grants(app: &App) -> Vec<ClassRank> {
         .iter()
         .filter_map(|r| match r.reason {
             MoneyReason::ClassGrant(class) => Some(class),
-            MoneyReason::ResearchFunding => None,
+            MoneyReason::ResearchFunding | MoneyReason::GuideReward => None,
         })
         .collect()
 }

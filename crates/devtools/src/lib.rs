@@ -19,7 +19,7 @@
 //!   `food`, `tank`, `pump`, `pad`, `ship` or `peon` (or object id) to exist.
 //!   A comma list selects one per `--screenshot-at` time, in order.
 //!   Targets also include `staff`, `janitor`, `technician`, `bin`,
-//!   `full-bin`, `broken`, `nest`, `stairs` and `locker`. A target is held:
+//!   `full-bin`, `broken`, `unreachable`, `nest`, `stairs` and `locker`. A target is held:
 //!   if it goes away (a crew member boards), another match is picked.
 //! - `--ledger` opens the ledger (`--ledger-period <today|yesterday|all>`
 //!   picks the period), `--staff` the staff panel, `--overlay` turns the
@@ -53,8 +53,21 @@
 //!   On macOS, pass `-NSAppSleepDisabled YES` for long runs with the window
 //!   hidden, or App Nap freezes the game (and its server) after about
 //!   half a minute.
+//! - `--guide-step <id>` puts that step of the guide in focus, whatever its
+//!   state, so its pointer can be captured; `--intro` holds the scenario's
+//!   introduction open (also for the demos, which otherwise skip it and the
+//!   guide); `--guide-standin` shows a made-up guide and introduction on
+//!   this client only, for when the server has none ([`guide_standin`]).
+//!   `--no-intro` leaves the introduction out of a capture and
+//!   `--guide-collapsed` starts the guide folded to one line.
+//!   `--guide-fix <what,..>` sends the fixes a player would, through the
+//!   real commands, a few seconds after connecting, so the server finishes
+//!   guide steps for screenshots of their toasts: `tank` (auto-restock on
+//!   and restock now for every fuel slot), `drinks` (every drink at its
+//!   fair price), `janitor` and `technician` (hire one).
 
 pub mod demo;
+pub mod guide_standin;
 pub mod mess;
 pub mod promenade;
 pub mod puppets;
@@ -153,6 +166,22 @@ pub struct DevToolsPlugin {
     /// Scroll the open research, port or rooms panel down this many pixels,
     /// to capture what is below the fold.
     pub scroll: Option<f32>,
+    /// Put this guide step in focus, for screenshots of its pointer.
+    pub guide_step: Option<String>,
+    /// Hold the scenario's introduction open.
+    pub intro: bool,
+    /// Show a made-up guide on this client only.
+    pub guide_standin: bool,
+    /// Skip the guide and its introduction: the dev demos build their own
+    /// port and the guide's goals would not fit it.
+    pub skip_guide: bool,
+    /// Leave the introduction out.
+    pub no_intro: bool,
+    /// Start with the guide folded to one line.
+    pub guide_collapsed: bool,
+    /// Fixes to send through the real commands: `tank`, `drinks`,
+    /// `janitor`, `technician`.
+    pub guide_fix: Vec<String>,
 }
 
 impl Plugin for DevToolsPlugin {
@@ -161,6 +190,9 @@ impl Plugin for DevToolsPlugin {
             && !app.is_plugin_added::<bevy::diagnostic::FrameTimeDiagnosticsPlugin>()
         {
             app.add_plugins(bevy::diagnostic::FrameTimeDiagnosticsPlugin::default());
+        }
+        if self.guide_standin {
+            app.add_plugins(guide_standin::GuideStandinPlugin);
         }
         app.insert_resource(DevSettings(self.clone()))
             .init_resource::<DevState>()
@@ -191,6 +223,8 @@ impl Plugin for DevToolsPlugin {
                     fake_celebration,
                     send_designation,
                     scroll_panels,
+                    skip_guide_for_demos,
+                    send_guide_fixes,
                 ),
             )
             .add_systems(
@@ -326,7 +360,12 @@ fn configure(
         ResMut<ui::PortPanelState>,
         ResMut<ui::RoomsListState>,
     ),
+    mut guide: (ResMut<ui::guide::GuideUi>, ResMut<ui::intro::IntroState>),
 ) {
+    guide.0.forced_focus = settings.0.guide_step.clone();
+    guide.0.collapsed = settings.0.guide_collapsed;
+    guide.1.hold = settings.0.intro;
+    guide.1.suppressed = settings.0.skip_guide || settings.0.no_intro;
     if settings.0.research {
         panels.0.open = true;
     }
@@ -607,6 +646,7 @@ fn apply_speed(
 #[derive(SystemParam)]
 struct SelectTargets<'w, 's> {
     data: Res<'w, GameData>,
+    unreachable: Res<'w, view::reach::Unreachable>,
     objects: Query<
         'w,
         's,
@@ -756,7 +796,7 @@ impl SelectTargets<'_, '_> {
                 objects.sort_by_key(|(_, object, ..)| object.origin);
                 objects
                     .into_iter()
-                    .filter(|(_, object, stock, bin, broken)| match what {
+                    .filter(|(entity, object, stock, bin, broken)| match what {
                         "cabinet" => {
                             stock.is_some_and(|s| !s.slots.is_empty()) && !fuel(*stock)
                         }
@@ -768,6 +808,7 @@ impl SelectTargets<'_, '_> {
                         "bin" => bin.is_some(),
                         "full-bin" => bin.is_some_and(|b| b.is_full()),
                         "broken" => *broken,
+                        "unreachable" => self.unreachable.contains(*entity),
                         "stairs" => kind_of(object) == Some(ObjectKind::Stairs),
                         "locker" => kind_of(object) == Some(ObjectKind::StaffLocker),
                         id => object.def == id,
@@ -966,6 +1007,98 @@ fn send_designation(
         kind: kind.clone(),
         name: None,
     });
+}
+
+/// The dev demos build their own port on an empty lot: the guide, if the
+/// server has one, is skipped once through the real command, and its card
+/// stays hidden (`--intro` and `--guide-step` keep it, for screenshots).
+fn skip_guide_for_demos(
+    settings: Res<DevSettings>,
+    view: Option<Res<ui::guide::GuideView>>,
+    mut actions: MessageWriter<ui::guide::GuideAction>,
+    mut done: Local<bool>,
+) {
+    let s = &settings.0;
+    if *done || !s.skip_guide || s.intro || s.guide_step.is_some() || s.guide_standin {
+        return;
+    }
+    let Some(view) = view else { return };
+    *done = true;
+    if !view.dismissed && !view.chapters.is_empty() {
+        info!("demo: skipping the guide");
+        actions.write(ui::guide::GuideAction::SkipGuide);
+    }
+}
+
+/// `--guide-fix`: what a player would do about the starting problems, sent
+/// through the real commands once, four seconds after connecting.
+fn send_guide_fixes(
+    settings: Res<DevSettings>,
+    state: Res<DevState>,
+    time: Res<Time<Real>>,
+    data: Res<GameData>,
+    stocks: Query<(&PlacedObject, &Stock)>,
+    mut economy: MessageWriter<protocol::economy::EconomyCommand>,
+    mut staff: MessageWriter<protocol::peons::StaffCommand>,
+    mut done: Local<bool>,
+) {
+    use protocol::economy::EconomyCommand;
+    if *done
+        || settings.0.guide_fix.is_empty()
+        || !state.connected_at.is_some_and(|at| now(&time) - at > 4.0)
+        || stocks.is_empty()
+    {
+        return;
+    }
+    *done = true;
+    let kind_of = |good: &str| data.good(good).map(|g| g.kind);
+    for fix in &settings.0.guide_fix {
+        info!("guide-fix: {fix}");
+        match fix.as_str() {
+            "tank" | "drinks" => {
+                for (object, stock) in &stocks {
+                    for (slot, item) in stock.slots.iter().enumerate() {
+                        match (fix.as_str(), kind_of(&item.good)) {
+                            ("tank", Some(GoodKind::Fuel)) => {
+                                economy.write(EconomyCommand::SetAutoRestock {
+                                    object: object.origin,
+                                    slot,
+                                    enabled: true,
+                                });
+                                economy.write(EconomyCommand::RestockNow {
+                                    object: object.origin,
+                                    slot,
+                                });
+                            }
+                            ("drinks", Some(GoodKind::Drink)) => {
+                                if let Some(good) = data.good(&item.good)
+                                    && item.price > good.fair_price
+                                {
+                                    economy.write(EconomyCommand::SetPrice {
+                                        object: object.origin,
+                                        slot,
+                                        price: good.fair_price,
+                                    });
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            "janitor" => {
+                staff.write(protocol::peons::StaffCommand::Hire {
+                    role: protocol::jobs::StaffRole::Janitor,
+                });
+            }
+            "technician" => {
+                staff.write(protocol::peons::StaffCommand::Hire {
+                    role: protocol::jobs::StaffRole::Technician,
+                });
+            }
+            other => warn!("guide-fix: nothing known as `{other}`"),
+        }
+    }
 }
 
 /// `--scroll <px>`: scrolls every scrollable panel that is showing.

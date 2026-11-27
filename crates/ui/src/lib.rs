@@ -12,9 +12,16 @@
 //! - Left: the [`ledger`], the [`staff`] panel, the [`rooms_list`] and the
 //!   [`port`] panel; in the middle the [`research`] panel. One at a time
 //!   ([`panels`]).
+//! - Under the class chip, the new-player [`guide`]: the current chapter's
+//!   goals as a checklist, which folds to one line and steps aside for the
+//!   panels on the left (G or the HUD's Guide button hides it). What its
+//!   focused step is about is marked in the world or outlined in the HUD
+//!   ([`pointer`]). The scenario's introduction shows once at the start
+//!   ([`intro`]).
 //! - Banners at the top for new trouble ([`notices`]), brief moments for a
-//!   new class or finished research ([`celebrate`]), and the tile field
-//!   overlay's key, bottom left, while it is on (O or the HUD button).
+//!   new class, finished research or a guide step done ([`celebrate`]), and
+//!   the tile field overlay's key, bottom left, while it is on (O or the
+//!   HUD button).
 //! - Refusals from the server and what a build would do appear next to the
 //!   cursor ([`notices`]).
 //!
@@ -22,11 +29,15 @@
 //! Esc backs out one step at a time ([`panels`]).
 
 pub mod celebrate;
+pub mod guide;
+pub mod guide_sync;
 pub mod hud;
 pub mod inspector;
+pub mod intro;
 pub mod ledger;
 pub mod notices;
 pub mod panels;
+pub mod pointer;
 pub mod port;
 pub mod research;
 pub mod room_panel;
@@ -77,8 +88,20 @@ impl Plugin for UiPlugin {
             .init_resource::<ResearchPanelState>()
             .init_resource::<PortPanelState>()
             .init_resource::<panels::PanelStack>()
+            .init_resource::<guide::GuideUi>()
+            .init_resource::<guide::GuideFocus>()
+            .init_resource::<pointer::ResolvedPointer>()
+            .init_resource::<intro::IntroState>()
+            .init_resource::<celebrate::StepToasts>()
+            .init_resource::<notices::TrafficMemory>()
             .add_message::<Explain>()
-            .add_systems(Startup, spawn_hud)
+            .add_message::<guide::GuideAction>()
+            .add_message::<guide::StepDone>()
+            .add_message::<pointer::ShowMe>()
+            .add_plugins(guide_sync::GuideSyncPlugin)
+            .add_systems(Startup, (spawn_hud, pointer::spawn_pointer))
+            .add_observer(guide::on_guide_activate)
+            .add_observer(intro::on_intro_activate)
             .add_observer(hud::on_hud_activate)
             .add_observer(staff::on_staff_activate)
             .add_observer(toolbar::on_toolbar_activate)
@@ -95,6 +118,8 @@ impl Plugin for UiPlugin {
                 Update,
                 (
                     panels::type_into_entry,
+                    intro::intro_keys,
+                    guide::guide_escape,
                     panels::keep_one_panel,
                     panels::handle_escape,
                 )
@@ -115,6 +140,7 @@ impl Plugin for UiPlugin {
                     toolbar::update_tool_hint.after(buildtools::BuildToolSystems),
                     toolbar::update_choice_buttons.after(buildtools::BuildToolSystems),
                     hud::update_mess_readouts,
+                    hud::update_traffic_chip,
                     notices::show_cursor_label.after(buildtools::BuildToolSystems),
                     style::restyle_buttons,
                 )
@@ -141,6 +167,32 @@ impl Plugin for UiPlugin {
                         .chain(),
                     (port::show_port_panel, port::refresh_port_panel).chain(),
                     (hud::overlay_hotkey, notices::show_overlay_legend).chain(),
+                    notices::traffic_alerts.after(notices::raise_alerts),
+                )
+                    .after(UiInputSystems),
+            )
+            .add_systems(
+                Update,
+                (
+                    (
+                        guide::guide_hotkey,
+                        guide::track_guide,
+                        guide::refresh_guide_card,
+                        guide::animate_ticks,
+                        guide::update_guide_button,
+                    )
+                        .chain(),
+                    (intro::open_intro, intro::show_intro).chain(),
+                    celebrate::celebrate_steps.before(celebrate::fade_celebrations),
+                    (
+                        pointer::resolve_pointer,
+                        pointer::apply_show_me,
+                        pointer::draw_pointer,
+                    )
+                        .chain()
+                        .after(guide::track_guide)
+                        .after(buildtools::BuildToolSystems)
+                        .after(camera::CameraSystems),
                 )
                     .after(UiInputSystems),
             );
@@ -166,6 +218,7 @@ fn spawn_hud(mut commands: Commands) {
     commands.spawn(port::port_panel());
     commands.spawn(notices::overlay_legend());
     commands.spawn(notices::cursor_label());
+    commands.spawn(intro::intro_card());
 }
 
 /// World input ignores the pointer while it is over a panel or button.

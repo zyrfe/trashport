@@ -212,8 +212,10 @@ pub(crate) fn refresh_port_panel(
     data: Res<GameData>,
     profile: Option<Res<PortProfile>>,
     modifiers: Option<Res<Modifiers>>,
+    traffic: Option<Res<protocol::ships::Traffic>>,
+    memory: Res<crate::notices::TrafficMemory>,
     body: Query<Entity, With<PortBody>>,
-    mut shown: Local<Option<(PortProfile, f32)>>,
+    mut shown: Local<Option<(PortProfile, [u32; 3], f32)>>,
 ) {
     if !state.open {
         *shown = None;
@@ -222,12 +224,18 @@ pub(crate) fn refresh_port_panel(
     let Some(profile) = profile else { return };
     let Ok(body) = body.single() else { return };
     let now = time.elapsed_secs();
-    if let Some((last, at)) = shown.as_ref()
-        && (*last == *profile || now - at < 0.5)
+    let traffic = traffic.as_deref().cloned().unwrap_or_default();
+    let counts = [
+        memory.turned_away_today(&traffic),
+        traffic.turned_away,
+        traffic.circling,
+    ];
+    if let Some((last, last_counts, at)) = shown.as_ref()
+        && ((*last == *profile && *last_counts == counts) || now - at < 0.5)
     {
         return;
     }
-    *shown = Some((profile.clone(), now));
+    *shown = Some((profile.clone(), counts, now));
     commands.entity(body).despawn_related::<Children>();
     let defs = &data.profile;
     let class = defs.class(profile.class);
@@ -425,6 +433,29 @@ pub(crate) fn refresh_port_panel(
             500,
             MUTED,
         ));
+        let [today, total, circling] = counts;
+        let pads_full = today > 0 || circling > 0;
+        parent.spawn(text_colored(
+            format!(
+                "\u{2708} Turned away today: {today} \u{00B7} since opening: {total}{}",
+                if circling > 0 {
+                    format!(" \u{00B7} {circling} circling now")
+                } else {
+                    String::new()
+                }
+            ),
+            BODY - 1.0,
+            700,
+            if pads_full { WARN } else { MUTED },
+        ));
+        if pads_full {
+            parent.spawn(text_colored(
+                "Every pad was taken when they came. Another landing pad takes more ships.",
+                SMALL,
+                500,
+                MUTED,
+            ));
+        }
     });
     commands.entity(right).with_children(|parent| {
         // The next class.

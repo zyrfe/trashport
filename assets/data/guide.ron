@@ -1,0 +1,251 @@
+// The guide: goals that introduce the game to a new player, in chapters.
+// Loaded by server and client at startup; checked on the server only.
+// Rules: crates/guide.
+//
+// chapters:  in order. A chapter's steps open when every step of the
+//            chapters before it is done or skipped, so two or three goals
+//            are on screen at a time.
+// steps:     in display order.
+//   id:        stable id, used in commands and save files
+//   chapter:   chapter id
+//   title:     short, in the game's voice
+//   hint:      one or two sentences: what to click
+//   condition: when it is done, checked on the server about once a second
+//              while the step is active. A step already done when it opens
+//              is done at once. One of:
+//                Objective(...)        any port_classes.ron objective:
+//                                      ShipsServed(n), Reputation(x),
+//                                      Appeal(x), LandingPads(n), Staff(n),
+//                                      CashEarned(credits),
+//                                      Installed(object: "id", count: n),
+//                                      Research("project"), ResearchCount(n),
+//                                      WorkingRooms(kind: "room", count: n)
+//                Stocked(kind: Fuel, units: n)
+//                                      a slot of a good of that kind holds n
+//                AutoRestock(Fuel)     every slot of that kind reorders
+//                PricedAtMost(kind: Drink, factor: f)
+//                                      every slot of that kind priced at most
+//                                      f times the good's fair price
+//                Sold(kind: Drink, units: n)
+//                StaffRole(role: Janitor, count: n)
+//                NothingBroken         nothing out of order
+//                Cleanliness(n)        the rating, 0 to 100
+//                Reachable("id")       customers can walk to every object
+//                                      of that id, and there is one
+//                ResearchFunded        a bench, funding on, a project chosen
+//                Class("id")           port_classes.ron class reached
+//                ShipsWaiting(n)       ships that found every pad taken
+//                ShipsTurnedAway(n)    ships that gave up circling and left
+//                DayProfit(credits)    yesterday's operating profit
+//                ActiveFor(ticks)      the step has been showing this long
+//                All([...]), Any([...])
+//   requires:  step ids that must be done or skipped first. A step that is
+//              not in this game's scenario counts as skipped.
+//   when:      once its chapter and prerequisites allow, the step waits for
+//              this to hold before it opens
+//   reward:    credits when it is done, booked in the ledger under rewards.
+//              A skipped step pays nothing.
+//   pointer:   what the client draws attention to. One of:
+//                Nothing
+//                Object(selector)      a placed object
+//                ObjectKind("id")      any object of that id
+//                Panel(Staff | Research | Ledger | Rooms | Port | Overlay)
+//                BuildTool(Floor | Wall | Bulldoze | Object("id") | Room("id"))
+//                Inspector(control: Price | AutoRestock | RestockNow | LandingFee,
+//                          object: Some(selector))
+//              where a selector is Of("id"), Reachable("id"),
+//              Unreachable("id"), Broken or Stocking(Fuel), and the first
+//              match by where objects stand is the one shown.
+//   scenarios: the scenario ids it belongs to; every scenario if left out.
+//              Elsewhere it is skipped automatically and never shown.
+//
+// The empty lot and the inherited station share most of the guide. The
+// steps about the inherited station's problems are tagged for it; the empty
+// lot instead opens by asking for the kit, and teaches hiring without a
+// broken cabinet to point at.
+(
+    chapters: [
+        (id: "lights_on", title: "Keep the lights on"),
+        (id: "clean_up", title: "Clean up this dump"),
+        (id: "get_clever", title: "Get clever"),
+        (id: "move_up", title: "Move up in the world"),
+        (id: "own_two_feet", title: "You're on your own"),
+    ],
+    steps: [
+        // -- Keep the lights on
+        (
+            id: "build_kit",
+            chapter: "lights_on",
+            title: "Open for business",
+            hint: "Open the build menu and place a landing pad, a fuel pump right by its fuel point, a fuel tank and a drinks cabinet.",
+            condition: All([
+                Objective(LandingPads(1)),
+                Objective(Installed(object: "fuel_pump", count: 1)),
+                Objective(Installed(object: "fuel_tank", count: 1)),
+                Objective(Installed(object: "drink_cabinet", count: 1)),
+            ]),
+            reward: 150,
+            pointer: BuildTool(Object("landing_pad")),
+            scenarios: ["empty"],
+        ),
+        (
+            id: "fill_tank",
+            chapter: "lights_on",
+            title: "Running on fumes",
+            hint: "Click the fuel tank, press Restock now, and switch Auto-restock on so it never runs dry again.",
+            condition: All([AutoRestock(Fuel), Stocked(kind: Fuel, units: 600)]),
+            reward: 150,
+            pointer: Inspector(control: AutoRestock, object: Some(Of("fuel_tank"))),
+            scenarios: ["inherited_station"],
+        ),
+        (
+            id: "fair_drinks",
+            chapter: "lights_on",
+            title: "Drinks fit for commoners",
+            hint: "Crews won't pay royal prices. Click the drinks cabinet in the shed and bring every price down near its fair price.",
+            condition: PricedAtMost(kind: Drink, factor: 1.2),
+            reward: 75,
+            pointer: Inspector(control: Price, object: Some(Reachable("drink_cabinet"))),
+            scenarios: ["inherited_station"],
+        ),
+        (
+            id: "first_ship",
+            chapter: "lights_on",
+            title: "Fill 'er up",
+            hint: "Wait for the next ship to land. Send it off with every litre it asked for.",
+            condition: Objective(ShipsServed(1)),
+            requires: ["fill_tank", "build_kit"],
+            reward: 100,
+            pointer: Object(Of("landing_pad")),
+        ),
+        // -- Clean up this dump
+        (
+            id: "hire_janitor",
+            chapter: "clean_up",
+            title: "Somebody fetch a mop",
+            hint: "Open the Staff panel and hire a janitor. They mop floors, pick up litter and empty bins.",
+            condition: StaffRole(role: Janitor, count: 1),
+            reward: 75,
+            pointer: Panel(Staff),
+        ),
+        (
+            id: "spruce_up",
+            chapter: "clean_up",
+            title: "Spit and polish",
+            hint: "Switch on the cleanliness overlay to see the worst of it, and let your janitor get the rating up to 90.",
+            condition: Cleanliness(90),
+            requires: ["hire_janitor"],
+            reward: 100,
+            pointer: Panel(Overlay),
+            scenarios: ["inherited_station"],
+        ),
+        (
+            id: "fix_food",
+            chapter: "clean_up",
+            title: "Whale song is not a snack",
+            hint: "The food cabinet has stopped working. Hire a technician from the Staff panel and they will go and fix it.",
+            condition: All([StaffRole(role: Technician, count: 1), NothingBroken]),
+            reward: 100,
+            pointer: Panel(Staff),
+            scenarios: ["inherited_station"],
+        ),
+        (
+            id: "hire_technician",
+            chapter: "clean_up",
+            title: "A wrench and a firm word",
+            hint: "Machines wear out. Open the Staff panel and hire a technician to keep them running.",
+            condition: StaffRole(role: Technician, count: 1),
+            reward: 75,
+            pointer: Panel(Staff),
+            scenarios: ["empty"],
+        ),
+        (
+            id: "free_cabinet",
+            chapter: "clean_up",
+            title: "Let the fizz out",
+            hint: "A drinks cabinet is walled up behind the shed where nobody can reach it. Bulldoze one of its walls, or move the cabinet somewhere customers can walk to.",
+            condition: Reachable("drink_cabinet"),
+            reward: 150,
+            pointer: Object(Unreachable("drink_cabinet")),
+            scenarios: ["inherited_station"],
+        ),
+        // -- Get clever
+        (
+            id: "build_bench",
+            chapter: "get_clever",
+            title: "Somewhere to tinker",
+            hint: "Open the build menu and place a Tinkering Bench. Any quiet corner will do.",
+            condition: Objective(Installed(object: "research_bench", count: 1)),
+            reward: 150,
+            pointer: BuildTool(Object("research_bench")),
+        ),
+        (
+            id: "fund_research",
+            chapter: "get_clever",
+            title: "Pick a project",
+            hint: "Open the Research panel, keep funding on, and choose a project for the bench to work on.",
+            condition: ResearchFunded,
+            requires: ["build_bench"],
+            reward: 75,
+            pointer: Panel(Research),
+        ),
+        (
+            id: "first_project",
+            chapter: "get_clever",
+            title: "Eureka, probably",
+            hint: "Leave the bench to it. When the project is done, its effect starts at once.",
+            condition: Objective(ResearchCount(1)),
+            requires: ["fund_research"],
+            reward: 150,
+            pointer: Panel(Research),
+        ),
+        // -- Move up in the world
+        (
+            id: "truck_stop",
+            chapter: "move_up",
+            title: "Truck Stop status",
+            hint: "Open the Port panel to see what a Truck Stop needs: ships served, a fair reputation and some takings. Keep the fuel flowing and it will come.",
+            condition: Class("truck_stop"),
+            reward: 200,
+            pointer: Panel(Port),
+        ),
+        (
+            id: "snack_bar",
+            chapter: "move_up",
+            title: "Snack Shack",
+            hint: "Choose the Snack Shack in the Rooms tool and drag it over the floor around your cabinets, add a service counter, then hire a clerk to run it.",
+            condition: Objective(WorkingRooms(kind: "snack_bar", count: 1)),
+            reward: 200,
+            pointer: BuildTool(Room("snack_bar")),
+        ),
+        (
+            id: "second_pad",
+            chapter: "move_up",
+            title: "Room for one more",
+            hint: "Ships are giving up and flying off while the pad is busy. Build a second landing pad, with a fuel pump by its fuel point.",
+            condition: Objective(LandingPads(2)),
+            when: Some(ShipsTurnedAway(2)),
+            reward: 300,
+            pointer: BuildTool(Object("landing_pad")),
+        ),
+        (
+            id: "turn_a_profit",
+            chapter: "move_up",
+            title: "In the black",
+            hint: "Open the Ledger. Get a day's operating profit, takings less stock and wages, up to 1,200 credits.",
+            condition: DayProfit(1200),
+            reward: 150,
+            pointer: Panel(Ledger),
+        ),
+        // -- You're on your own
+        (
+            id: "own_two_feet",
+            chapter: "own_two_feet",
+            title: "The road to Waystation",
+            hint: "That's the basics. The Port panel lists what a Waystation needs; from here, those goals are your guide.",
+            condition: ActiveFor(300),
+            reward: 200,
+            pointer: Panel(Port),
+        ),
+    ],
+)

@@ -19,6 +19,7 @@ pub mod batch;
 pub mod characters;
 pub mod clock;
 pub mod environment;
+mod hatches;
 pub mod hats;
 pub mod labels;
 pub mod litter;
@@ -30,6 +31,7 @@ pub mod parts;
 pub mod peons;
 pub mod pests;
 pub mod picking;
+pub mod reach;
 pub mod rooms;
 pub mod ships;
 pub mod sidecars;
@@ -89,6 +91,11 @@ impl Plugin for ViewPlugin {
             .init_resource::<peons::PassengerRing>()
             .init_resource::<rooms::RoomHighlight>()
             .init_resource::<rooms::RoomLabels>()
+            .init_resource::<reach::Unreachable>()
+            .init_resource::<reach::ClientNav>()
+            .init_resource::<reach::ReachMarkers>()
+            .add_observer(reach::queue_inserted_object)
+            .add_observer(reach::queue_discarded_object)
             .add_observer(objects::add_object_visual)
             .add_observer(peons::add_peon_visual)
             .add_observer(ships::add_ship_visual)
@@ -112,6 +119,7 @@ impl Plugin for ViewPlugin {
                         .after(parts::extract_parts),
                     parts::extract_parts,
                     pests::update_nests,
+                    reach::update_reachability,
                     (
                         stairs::update_stair_sides,
                         stairs::update_cut_height,
@@ -121,12 +129,14 @@ impl Plugin for ViewPlugin {
                     surface::swap_surface_materials.after(surface::setup_surfaces),
                     (peons::move_peons, ships::fly_ships, pests::move_critters)
                         .in_set(ViewSystems::Motion),
+                    hatches::move_hatches.after(ViewSystems::Motion),
                     (
                         labels::update_thought_bubbles,
                         labels::update_stock_markers,
                         mess::update_staff_badges,
                         mess::update_object_markers,
                         mess::animate_breakdowns,
+                        reach::update_reach_markers.after(reach::update_reachability),
                         rooms::update_room_labels,
                         labels::place_anchors,
                     )
@@ -207,6 +217,7 @@ struct ChunkVisual {
     walls: Option<Entity>,
     /// Parent of the merged wall panel and post meshes.
     models: Option<Entity>,
+    hatches: hatches::ChunkHatches,
 }
 
 /// The model drawn at wall corners, ends and junctions.
@@ -312,6 +323,7 @@ fn remesh_chunks(
         let floor = mesh::floor_mesh(&grid, &data, key);
         let layout = mesh::wall_layout(&grid, &data, key, height, post.is_some(), &has_model);
         let visual = visuals.chunks.entry(key).or_default();
+        visual.hatches.sync(&mut commands, &asset_server, &data, &grid, &layout.hatches, height);
         // Floors, in the level's surface material.
         if floor.is_empty() {
             if let Some(entity) = visual.floor.take() {

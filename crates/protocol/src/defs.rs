@@ -187,6 +187,9 @@ pub struct WallDef {
     /// Without one the client draws a plain slab in `color`.
     #[serde(default)]
     pub model: Option<String>,
+    /// Moving panel model for a three-section telescoping doorway.
+    #[serde(default)]
+    pub hatch_panel: Option<String>,
 }
 
 impl WallDef {
@@ -237,6 +240,10 @@ pub struct GameData {
     pub profile: crate::profile::ProfileDefs,
     /// `rooms.ron`: the room types.
     pub rooms: Vec<crate::rooms::RoomTypeDef>,
+    /// `scenarios.ron`: what a new game can start with.
+    pub scenarios: crate::scenario::ScenarioDefs,
+    /// `guide.ron`: the new player's goals.
+    pub guide: crate::guide::GuideDefs,
 }
 
 impl GameData {
@@ -310,5 +317,9 @@ impl GameData {
 
     pub fn room_type(&self, id: &str) -> Option<&crate::rooms::RoomTypeDef> {
         self.rooms.iter().find(|def| def.id == id)
+    }
+
+    pub fn scenario(&self, id: &str) -> Option<&crate::scenario::ScenarioDef> {
+        self.scenarios.get(id)
     }
 }

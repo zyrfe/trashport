@@ -40,6 +40,29 @@ fn app() -> App {
 
 const ORIGIN: TilePos = TilePos::new(30, 40, 0);
 
+#[test]
+fn the_rooms_palette_offers_doors_and_can_return_to_room_designation() {
+    use buildtools::{ActiveTool, RoomMode, RoomTool, Tool};
+    use toolbar::{Choice, RoomOption};
+
+    let mut app = app();
+    app.insert_resource(ActiveTool { tool: Tool::Rooms, ..default() })
+        .init_resource::<RoomTool>()
+        .add_message::<notices::Explain>()
+        .add_observer(toolbar::on_toolbar_activate)
+        .add_systems(Update, toolbar::rebuild_choices);
+    app.world_mut().spawn(toolbar::ChoiceRow);
+    app.world_mut().spawn(toolbar::OptionRow);
+    app.update();
+
+    click::<RoomOption>(&mut app, |o| *o == RoomOption::Mode(RoomMode::Door));
+    assert_eq!(app.world().resource::<RoomTool>().mode, RoomMode::Door);
+    click::<Choice>(&mut app, |c| matches!(c, Choice::Room(id) if id == "restroom"));
+    let rooms = app.world().resource::<RoomTool>();
+    assert_eq!(rooms.mode, RoomMode::Designate);
+    assert_eq!(rooms.kind.as_deref(), Some("restroom"));
+}
+
 fn slot(good: &str, price: i64) -> StockSlot {
     StockSlot {
         good: good.into(),
@@ -917,4 +940,489 @@ fn escape_closes_the_newest_panel_then_leaves_esc_to_the_tools() {
             .resource::<ButtonInput<KeyCode>>()
             .just_pressed(KeyCode::Escape)
     );
+}
+
+// ---------------------------------------------------------------------------
+// The guide, its pointer and the introduction.
+
+use protocol::guide::{
+    GuideChapter, GuideCommand, GuidePointer, GuideState, GuideStep, GuideStepCompleted,
+    HudPanel, InspectorControl, StepProgress, StepState,
+};
+use protocol::scenario::ScenarioInfo;
+
+fn guide_step(id: &str, state: StepState, pointer: GuidePointer) -> GuideStep {
+    GuideStep {
+        id: id.into(),
+        chapter: "lights_on".into(),
+        title: format!("Title of {id}"),
+        hint: format!("Hint for {id}."),
+        state,
+        progress: None,
+        reward: Money::credits(100),
+        pointer,
+    }
+}
+
+/// A server guide: two active steps and one locked.
+fn guide_state() -> GuideState {
+    GuideState {
+        chapters: vec![GuideChapter {
+            id: "lights_on".into(),
+            title: "Keep the lights on".into(),
+        }],
+        steps: vec![
+            guide_step(
+                "fair_drinks",
+                StepState::Active,
+                GuidePointer::Inspector {
+                    control: InspectorControl::Price,
+                    object: Some(ORIGIN),
+                },
+            ),
+            GuideStep {
+                progress: Some(StepProgress {
+                    current: 2.0,
+                    target: 3.0,
+                }),
+                ..guide_step("hire_janitor", StepState::Active, GuidePointer::Panel(HudPanel::Staff))
+            },
+            guide_step("first_ship", StepState::Locked, GuidePointer::Nothing),
+        ],
+        dismissed: false,
+        finished: false,
+    }
+}
+
+fn guide_app() -> App {
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins);
+    let root = content::find_assets_root().expect("assets folder");
+    let data: GameData = content::load_game_data(&root).expect("data");
+    app.insert_resource(data)
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+            100,
+        )))
+        .init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<Selection>()
+        .init_resource::<buildtools::ActiveTool>()
+        .init_resource::<buildtools::RoomTool>()
+        .init_resource::<view::surface::TileOverlay>()
+        .init_resource::<camera::ViewLevel>()
+        .init_resource::<guide::GuideUi>()
+        .init_resource::<guide::GuideFocus>()
+        .init_resource::<pointer::ResolvedPointer>()
+        .init_resource::<intro::IntroState>()
+        .add_message::<guide::GuideAction>()
+        .add_message::<guide::StepDone>()
+        .add_message::<pointer::ShowMe>()
+        .add_message::<GuideCommand>()
+        .add_message::<GuideStepCompleted>()
+        .add_message::<camera::FocusCamera>()
+        .add_plugins(guide_sync::GuideSyncPlugin)
+        .add_observer(guide::on_guide_activate)
+        .add_observer(intro::on_intro_activate)
+        .add_systems(
+            Update,
+            (
+                (
+                    intro::intro_keys,
+                    guide::guide_escape,
+                    panels::keep_one_panel,
+                    panels::handle_escape,
+                )
+                    .chain(),
+                (
+                    guide::guide_hotkey,
+                    guide::track_guide,
+                    guide::refresh_guide_card,
+                    pointer::resolve_pointer,
+                    pointer::apply_show_me,
+                )
+                    .chain(),
+                (intro::open_intro, intro::show_intro).chain(),
+            )
+                .chain(),
+        );
+    init_panels(&mut app);
+    app.world_mut().spawn(guide::guide_card());
+    app.world_mut().spawn(intro::intro_card());
+    app.world_mut().spawn(camera::OrbitCamera::default());
+    app.update();
+    app
+}
+
+fn with_guide(app: &mut App, state: GuideState) {
+    app.insert_resource(state);
+    app.update();
+    // The view arrives, then the card is built from it.
+    app.update();
+}
+
+fn guide_sent(app: &mut App) -> Vec<GuideCommand> {
+    app.world_mut()
+        .resource_mut::<Messages<GuideCommand>>()
+        .drain()
+        .collect()
+}
+
+fn card_shown(app: &mut App) -> bool {
+    let mut query = app
+        .world_mut()
+        .query_filtered::<&Node, With<guide::GuideCard>>();
+    query.single(app.world()).unwrap().display != Display::None
+}
+
+fn exists<C: Component>(app: &mut App) -> bool {
+    let mut query = app.world_mut().query_filtered::<(), With<C>>();
+    query.iter(app.world()).next().is_some()
+}
+
+#[test]
+fn the_guide_card_lists_active_steps_and_collapses_to_one_line() {
+    let mut app = guide_app();
+    assert!(!card_shown(&mut app), "no guide, no card");
+    with_guide(&mut app, guide_state());
+    assert!(card_shown(&mut app));
+    let shown = texts(&mut app);
+    assert!(shown.iter().any(|t| t.contains("KEEP THE LIGHTS ON")), "{shown:?}");
+    assert!(shown.contains(&"Title of fair_drinks".to_owned()), "{shown:?}");
+    assert!(shown.contains(&"Title of hire_janitor".to_owned()), "{shown:?}");
+    assert!(shown.contains(&"2/3".to_owned()), "{shown:?}");
+    assert!(shown.contains(&"+100 cr".to_owned()), "{shown:?}");
+    // The focused step, the first active one, shows its hint; the locked
+    // one is only counted.
+    assert!(shown.contains(&"Hint for fair_drinks.".to_owned()), "{shown:?}");
+    assert!(!shown.contains(&"Hint for hire_janitor.".to_owned()), "{shown:?}");
+    assert!(!shown.contains(&"Title of first_ship".to_owned()), "{shown:?}");
+    assert!(shown.iter().any(|t| t.contains("and 1 more")), "{shown:?}");
+
+    // Clicking another step moves the focus to it.
+    click::<guide::GuideStepButton>(&mut app, |b| b.0 == "hire_janitor");
+    app.update();
+    let shown = texts(&mut app);
+    assert!(shown.contains(&"Hint for hire_janitor.".to_owned()), "{shown:?}");
+
+    // Collapse: one line naming the focused step and its progress.
+    click::<guide::GuideCollapse>(&mut app, |_| true);
+    app.update();
+    assert!(app.world().resource::<guide::GuideUi>().collapsed);
+    let shown = texts(&mut app);
+    assert!(
+        shown.iter().any(|t| t.ends_with("Guide: Title of hire_janitor \u{00B7} 2/3")),
+        "{shown:?}"
+    );
+    assert!(!shown.contains(&"Title of fair_drinks".to_owned()), "{shown:?}");
+    // And back.
+    click::<guide::GuideCollapse>(&mut app, |_| true);
+    app.update();
+    assert!(!app.world().resource::<guide::GuideUi>().collapsed);
+    assert!(texts(&mut app).contains(&"Title of fair_drinks".to_owned()));
+
+    // A panel opening on the left folds the card out of its way.
+    app.world_mut().resource_mut::<StaffPanelState>().open = true;
+    app.update();
+    let shown = texts(&mut app);
+    assert!(!shown.contains(&"Title of fair_drinks".to_owned()), "{shown:?}");
+    assert!(shown.iter().any(|t| t.contains("Guide: ")), "{shown:?}");
+}
+
+#[test]
+fn skipping_a_step_and_the_guide_send_guide_commands() {
+    let mut app = guide_app();
+    with_guide(&mut app, guide_state());
+    click::<guide::GuideSkipStep>(&mut app, |s| s.0 == "fair_drinks");
+    assert_eq!(
+        guide_sent(&mut app),
+        [GuideCommand::SkipStep("fair_drinks".into())]
+    );
+
+    // Skipping the guide asks inline first.
+    click::<guide::GuideSkipAll>(&mut app, |_| true);
+    app.update();
+    assert!(guide_sent(&mut app).is_empty());
+    assert!(exists::<guide::GuideSkipYes>(&mut app));
+    // "Keep it" backs out without sending.
+    click::<guide::GuideSkipNo>(&mut app, |_| true);
+    app.update();
+    assert!(!exists::<guide::GuideSkipYes>(&mut app));
+    assert!(guide_sent(&mut app).is_empty());
+    // Esc backs out too.
+    click::<guide::GuideSkipAll>(&mut app, |_| true);
+    app.update();
+    tap(&mut app, KeyCode::Escape);
+    app.update();
+    assert!(!app.world().resource::<guide::GuideUi>().confirm_skip);
+    assert!(guide_sent(&mut app).is_empty());
+    // "Skip it" sends.
+    click::<guide::GuideSkipAll>(&mut app, |_| true);
+    app.update();
+    click::<guide::GuideSkipYes>(&mut app, |_| true);
+    assert_eq!(guide_sent(&mut app), [GuideCommand::SkipGuide]);
+
+    // Once the server has it dismissed, the card goes and the HUD's Guide
+    // button brings it back.
+    with_guide(
+        &mut app,
+        GuideState {
+            dismissed: true,
+            ..guide_state()
+        },
+    );
+    assert!(!card_shown(&mut app));
+    let button = app.world_mut().spawn(guide::GuideHudButton).id();
+    app.world_mut().trigger(Activate { entity: button });
+    app.update();
+    assert_eq!(guide_sent(&mut app), [GuideCommand::Reopen]);
+}
+
+#[test]
+fn g_hides_and_shows_the_guide_and_reopens_a_skipped_one() {
+    let mut app = guide_app();
+    with_guide(&mut app, guide_state());
+    assert!(card_shown(&mut app));
+    tap(&mut app, KeyCode::KeyG);
+    app.update();
+    assert!(!card_shown(&mut app));
+    // Hidden, it points at nothing.
+    assert_eq!(app.world().resource::<guide::GuideFocus>().pointer, guide::Pointer::None);
+    tap(&mut app, KeyCode::KeyG);
+    app.update();
+    assert!(card_shown(&mut app));
+    assert!(guide_sent(&mut app).is_empty(), "showing and hiding is local");
+    // Typing a name: G is a letter, not a shortcut.
+    app.world_mut().resource_mut::<camera::KeyboardCaptured>().0 = true;
+    tap(&mut app, KeyCode::KeyG);
+    app.update();
+    assert!(card_shown(&mut app));
+    app.world_mut().resource_mut::<camera::KeyboardCaptured>().0 = false;
+    // A skipped guide comes back with G.
+    with_guide(
+        &mut app,
+        GuideState {
+            dismissed: true,
+            ..guide_state()
+        },
+    );
+    tap(&mut app, KeyCode::KeyG);
+    assert_eq!(guide_sent(&mut app), [GuideCommand::Reopen]);
+}
+
+#[test]
+fn show_me_aims_the_camera_and_selects_the_object() {
+    let mut app = guide_app();
+    let cabinet = spawn_cabinet(&mut app);
+    with_guide(&mut app, guide_state());
+    let resolved = app.world().resource::<pointer::ResolvedPointer>().clone();
+    assert_eq!(resolved.object, Some(cabinet));
+    assert_eq!(resolved.label, "Drink Cabinet");
+    app.world_mut()
+        .resource_mut::<Messages<camera::FocusCamera>>()
+        .clear();
+    click::<guide::GuideShowMe>(&mut app, |_| true);
+    assert_eq!(app.world().resource::<Selection>().entity, Some(cabinet));
+    let focus: Vec<camera::FocusCamera> = app
+        .world_mut()
+        .resource_mut::<Messages<camera::FocusCamera>>()
+        .drain()
+        .collect();
+    let [aim] = focus.as_slice() else {
+        panic!("one camera move, got {focus:?}");
+    };
+    let at = aim.focus.expect("a focus");
+    assert!((at.x - (ORIGIN.x as f32 + 0.5)).abs() < 0.01, "{at}");
+    assert!((at.y - (ORIGIN.z as f32 + 0.5)).abs() < 0.01, "{at}");
+    assert_eq!(aim.level, Some(0));
+}
+
+#[test]
+fn the_pointer_picks_the_object_that_needs_the_fix_nearest_the_camera() {
+    let mut app = guide_app();
+    let cabinet = |app: &mut App, x: i32, sludge_price: i64| {
+        app.world_mut()
+            .spawn((
+                PlacedObject {
+                    def: "drink_cabinet".into(),
+                    origin: TilePos::new(x, 40, 0),
+                    rotation: Rotation::default(),
+                    size: Footprint::new(1, 1),
+                    layer: ObjectLayer::Standard,
+                    owner: None,
+                },
+                Stock {
+                    slots: vec![slot("sludge_fizz", sludge_price)],
+                },
+            ))
+            .id()
+    };
+    let fair = app
+        .world()
+        .resource::<GameData>()
+        .good("sludge_fizz")
+        .unwrap()
+        .fair_price
+        .0;
+    // The camera looks at x = 10. The nearest cabinet is fairly priced; of
+    // the two overpriced ones, the nearer wins. A food cabinet right at the
+    // focus is not a drink cabinet at all.
+    let near_fair = cabinet(&mut app, 11, fair);
+    let mid_dear = cabinet(&mut app, 20, fair * 3);
+    let far_dear = cabinet(&mut app, 40, fair * 3);
+    app.world_mut().spawn((
+        PlacedObject {
+            def: "food_cabinet".into(),
+            origin: TilePos::new(10, 40, 0),
+            rotation: Rotation::default(),
+            size: Footprint::new(2, 1),
+            layer: ObjectLayer::Standard,
+            owner: None,
+        },
+        Stock {
+            slots: vec![slot("grub_roll", 900)],
+        },
+    ));
+    {
+        let mut query = app.world_mut().query::<&mut camera::OrbitCamera>();
+        let mut camera = query.single_mut(app.world_mut()).unwrap();
+        camera.target.focus = Vec3::new(10.0, 0.0, 40.0);
+    }
+    let pointed = |pointer| GuideState {
+        steps: vec![guide_step("drinks", StepState::Active, pointer)],
+        ..guide_state()
+    };
+    // Any drink cabinet: the nearest one priced above fair, not the nearer
+    // fair one nor the food cabinet.
+    with_guide(
+        &mut app,
+        pointed(GuidePointer::ObjectKind {
+            object: "drink_cabinet".into(),
+        }),
+    );
+    assert_eq!(
+        app.world().resource::<pointer::ResolvedPointer>().object,
+        Some(mid_dear)
+    );
+    // The server named one: that one, so every player sees the same.
+    with_guide(
+        &mut app,
+        pointed(GuidePointer::Inspector {
+            control: InspectorControl::Price,
+            object: Some(TilePos::new(40, 40, 0)),
+        }),
+    );
+    assert_eq!(
+        app.world().resource::<pointer::ResolvedPointer>().object,
+        Some(far_dear)
+    );
+    // With the inspector open on another overpriced drink cabinet, its
+    // price stepper is outlined instead of anything being marked.
+    app.add_plugins(InspectorPlugin)
+        .add_message::<EconomyCommand>()
+        .add_message::<BuildCommand>();
+    app.insert_resource(PortSettings::default());
+    select(&mut app, Some(mid_dear));
+    app.update();
+    let resolved = app.world().resource::<pointer::ResolvedPointer>().clone();
+    assert_eq!(resolved.object, None);
+    let outlined = resolved.outline.expect("an outline");
+    let mut steppers = app.world_mut().query::<(&Stepper, &ChildOf)>();
+    assert!(
+        steppers
+            .iter(app.world())
+            .any(|(s, parent)| s.target == StepTarget::Slot(0) && parent.parent() == outlined),
+        "the outline is on the first slot's price row"
+    );
+    // A fairly priced one is not what the step is about: the marker comes
+    // back.
+    select(&mut app, Some(near_fair));
+    app.update();
+    let resolved = app.world().resource::<pointer::ResolvedPointer>().clone();
+    assert_eq!(resolved.object, Some(far_dear));
+    assert_eq!(resolved.outline, None);
+}
+
+#[test]
+fn the_introduction_shows_once_and_enter_or_esc_closes_it() {
+    let mut app = guide_app();
+    let intro_shown = |app: &mut App| {
+        let mut query = app
+            .world_mut()
+            .query_filtered::<&Node, With<intro::IntroCard>>();
+        query.single(app.world()).unwrap().display != Display::None
+    };
+    assert!(!intro_shown(&mut app));
+    app.insert_resource(ScenarioInfo {
+        id: "inherited_station".into(),
+        name: "The Inheritance".into(),
+        intro: "You own a gas station now.".into(),
+        applied: true,
+    });
+    app.update();
+    app.update();
+    assert!(intro_shown(&mut app));
+    let shown = texts(&mut app);
+    assert!(shown.contains(&"The Inheritance".to_owned()), "{shown:?}");
+    assert!(shown.contains(&"You own a gas station now.".to_owned()), "{shown:?}");
+    tap(&mut app, KeyCode::Enter);
+    app.update();
+    assert!(!intro_shown(&mut app));
+    // Once only: the same scenario does not bring it back.
+    app.world_mut().resource_mut::<ScenarioInfo>().set_changed();
+    app.update();
+    assert!(!intro_shown(&mut app));
+
+    // Esc closes it, and only it: an open panel stays open.
+    app.world_mut().resource_mut::<intro::IntroState>().open = true;
+    app.world_mut().resource_mut::<StaffPanelState>().open = true;
+    app.update();
+    assert!(intro_shown(&mut app));
+    tap(&mut app, KeyCode::Escape);
+    app.update();
+    assert!(!intro_shown(&mut app));
+    assert!(app.world().resource::<StaffPanelState>().open);
+
+    // "Let's go" closes it too.
+    app.world_mut().resource_mut::<intro::IntroState>().open = true;
+    app.update();
+    click::<intro::IntroGo>(&mut app, |_| true);
+    app.update();
+    assert!(!intro_shown(&mut app));
+}
+
+#[test]
+fn a_finished_step_queues_its_toast_behind_the_one_showing() {
+    let mut app = guide_app();
+    app.init_resource::<LastCelebration>()
+        .init_resource::<celebrate::StepToasts>()
+        .add_systems(
+            Update,
+            (celebrate::celebrate_steps, celebrate::fade_celebrations).chain(),
+        );
+    with_guide(&mut app, guide_state());
+    for (step, title) in [("a", "First"), ("b", "Second")] {
+        app.world_mut().write_message(GuideStepCompleted {
+            step: step.into(),
+            title: title.into(),
+            reward: Money::credits(250),
+        });
+    }
+    app.update();
+    app.update();
+    let toasts = |app: &mut App| {
+        let mut query = app
+            .world_mut()
+            .query_filtered::<(), With<celebrate::StepToast>>();
+        query.iter(app.world()).count()
+    };
+    assert_eq!(toasts(&mut app), 1, "one at a time");
+    let shown = texts(&mut app);
+    assert!(shown.contains(&"First".to_owned()), "{shown:?}");
+    assert!(shown.contains(&"+250 cr".to_owned()), "{shown:?}");
+    assert!(!shown.contains(&"Second".to_owned()), "{shown:?}");
+    // Once it has faded, the next.
+    for _ in 0..((celebrate::STEP_SECONDS / 0.1) as usize + 3) {
+        app.update();
+    }
+    assert_eq!(toasts(&mut app), 1);
+    assert!(texts(&mut app).contains(&"Second".to_owned()));
 }

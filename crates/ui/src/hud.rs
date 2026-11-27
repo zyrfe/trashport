@@ -61,6 +61,11 @@ pub(crate) struct JobsText;
 pub(crate) struct PestChip;
 #[derive(Component)]
 pub(crate) struct PestText;
+/// Ships circling for a pad, shown only while any are.
+#[derive(Component)]
+pub struct CirclingChip;
+#[derive(Component)]
+pub(crate) struct CirclingText;
 
 /// How the balance last changed, for the flash.
 #[derive(Resource, Default)]
@@ -120,6 +125,7 @@ pub(crate) fn top_bar() -> impl Bundle {
                         ],
                     ),
                     class_chip(),
+                    crate::guide::guide_card(),
                 ],
             ),
             (
@@ -156,6 +162,19 @@ pub(crate) fn top_bar() -> impl Bundle {
                                 children![
                                     text_colored("PESTS", 11.5, 700, MUTED),
                                     (text_colored("", 18.0, 700, BAD), PestText),
+                                ],
+                            ),
+                            (
+                                Node {
+                                    flex_direction: FlexDirection::Column,
+                                    display: Display::None,
+                                    ..default()
+                                },
+                                CirclingChip,
+                                Pickable::IGNORE,
+                                children![
+                                    text_colored("PADS FULL", 11.5, 700, MUTED),
+                                    (text_colored("", 18.0, 700, WARN), CirclingText),
                                 ],
                             ),
                             chip("TODAY", (text_colored("+0 cr", 18.0, 700, GOOD), ProfitText)),
@@ -195,6 +214,7 @@ pub(crate) fn top_bar() -> impl Bundle {
                             button("\u{1F477} Staff", 14.5, StaffButton),
                             button("\u{1F4CA} Ledger", 14.5, LedgerButton),
                             button("\u{1F321} Overlay", 14.5, OverlayButton),
+                            button("\u{1F4CB} Guide", 14.5, crate::guide::GuideHudButton),
                         ],
                     ),
                 ],
@@ -471,6 +491,35 @@ pub(crate) fn update_mess_readouts(
         };
         if style.active != active {
             style.active = active;
+        }
+    }
+}
+
+/// The circling chip: how many ships are waiting for a pad.
+pub(crate) fn update_traffic_chip(
+    traffic: Option<Res<protocol::ships::Traffic>>,
+    mut chips: Query<&mut Node, With<CirclingChip>>,
+    mut texts: Query<&mut Text, With<CirclingText>>,
+) {
+    let Some(traffic) = traffic else { return };
+    if !traffic.is_changed() {
+        return;
+    }
+    let circling = traffic.circling;
+    for mut node in &mut chips {
+        let display = if circling > 0 {
+            Display::Flex
+        } else {
+            Display::None
+        };
+        if node.display != display {
+            node.display = display;
+        }
+    }
+    let line = format!("\u{2708} {circling} circling");
+    for mut text in &mut texts {
+        if text.0 != line {
+            text.0 = line.clone();
         }
     }
 }

@@ -22,6 +22,8 @@ pub mod players;
 pub mod profile;
 pub mod research;
 pub mod rooms;
+pub mod scenario;
+pub mod guide;
 pub mod ships;
 pub mod site;
 pub mod wear;
@@ -70,5 +72,10 @@ pub mod prelude {
         Doorway, Enclosure, Entrance, EntranceKind, Room, RoomChange, RoomChanged, RoomCommand,
         RoomEntrances, RoomId, RoomNeed, RoomProblem, RoomShape, RoomStats, RoomStatus,
         RoomTypeDef, SetRoomQuality, SetRoomStaff, Side, bay_walls, bay_walls_with,
+    };
+    pub use crate::scenario::{ScenarioDef, ScenarioInfo};
+    pub use crate::guide::{
+        BuildTool, GuideCommand, GuideCondition, GuidePointer, GuideState, GuideStep,
+        GuideStepCompleted, HudPanel, InspectorControl, StepProgress, StepState,
     };
 }

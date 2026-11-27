@@ -10,8 +10,9 @@
 //! cursor, or the room whose floor it is (see [`selection`]); Esc or a click
 //! on empty ground clears it. Floor and wall tools drag with the left
 //! button; hold Ctrl, Alt or Cmd while releasing to remove instead.
-//! Right-click puts down the current object or cancels a drag. The Rooms
-//! tool blocks out and designates rooms ([`room_tool`]).
+//! Click a wall face or grid edge to fit a door. Right-click puts down
+//! the current object or door, or cancels a drag. The Rooms tool blocks
+//! out and designates rooms ([`room_tool`]).
 
 use bevy::prelude::*;
 use build::{BuildContext, BuildPlan, BuildRejection, ObjectIndex, Target};
@@ -20,7 +21,7 @@ use content::ModelMetas;
 use grid::Grid;
 use protocol::build::{BuildCommand, FloorId, WallId, footprint_rect, origin_centered_on};
 use protocol::coords::{
-    Level, Rotation, TilePos, TileRect, Vertex, WALL_THICKNESS, WallRun, level_floor_y,
+    Edge, Level, Rotation, TilePos, TileRect, Vertex, WallRun, level_floor_y,
 };
 use protocol::defs::GameData;
 use protocol::site::Site;
@@ -29,8 +30,8 @@ use std::collections::HashMap;
 use view::ModelParts;
 use view::mesh::{Faces, MeshBuilder};
 
-mod bulldoze;
 mod ghost;
+mod picking;
 pub mod room_tool;
 pub mod selection;
 
@@ -160,6 +161,15 @@ impl ActiveTool {
     fn can_inspect(&self) -> bool {
         self.tool == Tool::Select || (self.tool == Tool::Object && self.object.is_none())
     }
+
+    /// The doorway currently held from either construction palette.
+    pub fn doorway(&self, rooms: &RoomTool, data: &GameData) -> Option<WallId> {
+        match self.tool {
+            Tool::Rooms if rooms.mode == RoomMode::Door => room_tool::doorway_wall(data),
+            Tool::Wall if data.wall_passable(self.wall) => Some(self.wall),
+            _ => None,
+        }
+    }
 }
 
 /// A drag in progress.
@@ -173,6 +183,7 @@ pub enum Gesture {
     Edges {
         start: Vertex,
     },
+    Door(Edge),
     /// The tile or wall edge where demolition began.
     Bulldoze(Target),
     /// A room tool drag.
@@ -281,8 +292,9 @@ fn update_gesture(
     keys: Res<ButtonInput<KeyCode>>,
     mut right_clicks: MessageReader<WorldRightClick>,
     mut active: ResMut<ActiveTool>,
+    mut rooms: ResMut<RoomTool>,
     data: Res<GameData>,
-    bulldozer: bulldoze::BulldozeTargets,
+    picker: picking::ConstructionPicker,
     mut gesture: ResMut<Gesture>,
     mut preview: ResMut<Preview>,
     mut send: MessageWriter<BuildCommand>,
@@ -290,16 +302,38 @@ fn update_gesture(
     if buttons.just_pressed(MouseButton::Right) {
         *gesture = Gesture::Idle;
     }
-    if right_clicks.read().count() > 0 && active.tool == Tool::Object {
-        active.object = None;
+    if right_clicks.read().count() > 0 {
+        match active.tool {
+            Tool::Object => active.object = None,
+            Tool::Rooms if rooms.mode == RoomMode::Door => rooms.mode = RoomMode::Designate,
+            Tool::Wall if data.wall_passable(active.wall) => active.tool = Tool::Select,
+            _ => {}
+        }
     }
     let level = cursor.level;
     let pressed = buttons.just_pressed(MouseButton::Left) && !over_ui.0;
     let released = buttons.just_released(MouseButton::Left);
     let remove = removing(&keys);
 
-    let command = match (active.tool, cursor.point) {
-        (Tool::Floor, Some(point)) => {
+    let doorway = active.doorway(&rooms, &data);
+    let command = match (active.tool, cursor.point, doorway) {
+        (_, _, Some(_)) if over_ui.0 => None,
+        (_, _, Some(wall)) => picker.door_edge(&cursor).and_then(|edge| {
+            if pressed && !buttons.pressed(MouseButton::Right) {
+                *gesture = Gesture::Door(edge);
+            }
+            let start = match *gesture {
+                Gesture::Door(start) => start,
+                _ => edge,
+            };
+            let run = picking::aligned_run(start, edge)?;
+            Some(if remove {
+                BuildCommand::RemoveWalls { run }
+            } else {
+                BuildCommand::PlaceWalls { run, wall }
+            })
+        }),
+        (Tool::Floor, Some(point), _) => {
             let tile = TilePos::from_world(point, level);
             if pressed {
                 *gesture = Gesture::Tiles { start: tile };
@@ -317,7 +351,7 @@ fn update_gesture(
                 }
             })
         }
-        (Tool::Wall, Some(point)) => {
+        (Tool::Wall, Some(point), _) => {
             let vertex = Vertex::nearest(point, level);
             if pressed {
                 *gesture = Gesture::Edges { start: vertex };
@@ -337,7 +371,7 @@ fn update_gesture(
                 _ => None,
             }
         }
-        (Tool::Object, Some(point)) => active.object.as_ref().and_then(|id| {
+        (Tool::Object, Some(point), _) => active.object.as_ref().and_then(|id| {
             let tile = TilePos::from_world(point, level);
             let def = data.object(id)?;
             let size = def.footprint().rotated(active.rotation);
@@ -347,7 +381,7 @@ fn update_gesture(
                 rotation: active.rotation,
             })
         }),
-        (Tool::Bulldoze, _) if !over_ui.0 => bulldozer.command(
+        (Tool::Bulldoze, _, _) if !over_ui.0 => picker.bulldoze_command(
             &cursor,
             pressed && !buttons.pressed(MouseButton::Right),
             &mut gesture,
@@ -356,6 +390,7 @@ fn update_gesture(
     };
 
     let completes = match active.tool {
+        _ if doorway.is_some() => released && matches!(*gesture, Gesture::Door(_)),
         Tool::Object => pressed && !buttons.pressed(MouseButton::Right),
         Tool::Bulldoze => released && matches!(*gesture, Gesture::Bulldoze(_)),
         Tool::Floor | Tool::Wall => released && *gesture != Gesture::Idle,
@@ -613,17 +648,15 @@ fn build_ghost(
         }
         BuildCommand::PlaceWalls { run, .. } | BuildCommand::RemoveWalls { run } => {
             let removal = matches!(command, BuildCommand::RemoveWalls { .. });
-            let half = WALL_THICKNESS * 0.5 + 0.02;
+            let doorway =
+                matches!(command, BuildCommand::PlaceWalls { wall, .. } if data.wall_passable(*wall));
             for edge in run.edges() {
                 let color = match (ok(Target::Edge(edge)), removal) {
                     (true, false) => VALID,
                     (true, true) => REMOVE,
                     (false, _) => INVALID,
                 };
-                let (a, b) = (edge.start().world(), edge.end().world());
-                let min = a.min(b) - Vec3::new(half, 0.0, half);
-                let max = a.max(b) + Vec3::new(half, wall_height + 0.05, half);
-                mesh.cuboid(min, max, color, Faces::NO_BOTTOM);
+                ghost::wall_segment(mesh, edge, doorway, wall_height, color);
             }
         }
         BuildCommand::PlaceObject {
@@ -696,6 +729,7 @@ fn build_ghost(
 fn draw_cursor_grid(
     cursor: Res<CursorOnPlane>,
     active: Res<ActiveTool>,
+    data: Res<GameData>,
     over_ui: Res<PointerOverUi>,
     mut gizmos: Gizmos,
 ) {
@@ -704,7 +738,7 @@ fn draw_cursor_grid(
     }
     let Some(point) = cursor.point else { return };
     draw_grid_around(&mut gizmos, point, cursor.level);
-    if active.tool == Tool::Wall {
+    if active.tool == Tool::Wall && !data.wall_passable(active.wall) {
         let vertex = Vertex::nearest(point, cursor.level).world() + Vec3::Y * 0.1;
         gizmos.sphere(Isometry3d::from_translation(vertex), 0.18, Color::WHITE);
     }
