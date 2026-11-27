@@ -13,6 +13,7 @@ content.workspace = true
 net.workspace = true
 grid.workspace = true
 build.workspace = true
+rooms.workspace = true
 camera.workspace = true
 view.workspace = true
 bevy = { workspace = true, features = ["3d", "ui", "jpeg"] }

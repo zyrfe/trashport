@@ -6,6 +6,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::build::{FloorId, WallId};
 use crate::coords::Rotation;
+use crate::economy::{GoodDef, StockDef};
+use crate::jobs::StaffRole;
+use crate::peons::{SpeciesDef, StaffDef};
+use crate::ships::ShipDef;
 
 /// The asset category, which is also the folder under `assets/models/`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -82,6 +86,43 @@ pub struct ObjectDef {
     pub cost: i64,
     #[serde(default)]
     pub layer: ObjectLayer,
+    /// What the simulation uses the object for, beyond standing there.
+    #[serde(default)]
+    pub kind: ObjectKind,
+    /// Goods the object sells and how many of each it holds. An object
+    /// with stocks gets a replicated `Stock` when placed.
+    #[serde(default)]
+    pub stocks: Vec<StockDef>,
+    /// What the object counts as in a room, such as `counter`, `seat` or
+    /// `decor`. Room types in `rooms.ron` require and reward objects by tag.
+    #[serde(default)]
+    pub tags: Vec<String>,
+}
+
+/// What the simulation uses an object for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ObjectKind {
+    /// Nothing special. Shops are plain objects with `stocks`.
+    #[default]
+    Plain,
+    /// Ships land on it. Its model has `ship`, `ramp` and `fuel` sockets.
+    LandingPad,
+    /// Fuels a ship on a pad whose `fuel` socket is close enough.
+    FuelPump,
+    /// Peons rest near it.
+    Seat,
+    /// Takes litter. Carries a fill level and is emptied by janitors.
+    Bin,
+    /// Connects its level to the one above. Footprint 1 wide by 4 deep: the
+    /// low end is at the front, the high end at the back.
+    Stairs,
+    /// Holds down pest numbers around it.
+    PestTrap,
+    /// Where staff start their shift and wait when idle.
+    StaffLocker,
+    /// Produces research points while the port funds research.
+    ResearchBench,
 }
 
 fn default_true() -> bool {
@@ -110,6 +151,10 @@ impl ObjectDef {
     pub fn footprint(&self) -> Footprint {
         Footprint::new(self.footprint.0.max(1), self.footprint.1.max(1))
     }
+
+    pub fn has_tag(&self, tag: &str) -> bool {
+        self.tags.iter().any(|t| t == tag)
+    }
 }
 
 /// An entry in `floors.ron`.
@@ -132,6 +177,26 @@ pub struct WallDef {
     pub color: (u8, u8, u8),
     /// Cost per edge.
     pub cost: i64,
+    /// Walkers can step straight through it: a doorway. It still stands on
+    /// its edge, so it encloses a room like a wall, and its posts still
+    /// block diagonal steps past its ends. Defaults to a solid wall.
+    #[serde(default)]
+    pub passable: bool,
+    /// The model drawn on each edge of this type, an id under
+    /// `assets/models/structures/` such as `wall_panel` or `door_frame`.
+    /// Without one the client draws a plain slab in `color`.
+    #[serde(default)]
+    pub model: Option<String>,
+}
+
+impl WallDef {
+    /// Path of the model drawn on each edge, relative to the assets folder,
+    /// if the type has one.
+    pub fn model_path(&self) -> Option<String> {
+        self.model
+            .as_ref()
+            .map(|model| format!("models/{}/{model}.glb", AssetCategory::Structures.dir()))
+    }
 }
 
 /// An entry in `maps.ron`: a site type chosen when a game is created.
@@ -154,6 +219,24 @@ pub struct GameData {
     pub floors: Vec<FloorDef>,
     pub walls: Vec<WallDef>,
     pub maps: Vec<MapDef>,
+    /// `goods.ron`.
+    pub goods: Vec<GoodDef>,
+    /// `ships.ron`.
+    pub ships: Vec<ShipDef>,
+    /// `species.ron`.
+    pub species: Vec<SpeciesDef>,
+    /// `staff.ron`.
+    pub staff: Vec<StaffDef>,
+    /// `pests.ron`.
+    pub pests: Vec<crate::pests::PestDef>,
+    /// `breakdowns.ron`.
+    pub breakdowns: crate::wear::BreakdownDefs,
+    /// `research.ron`.
+    pub research: crate::research::ResearchDefs,
+    /// `port_classes.ron`.
+    pub profile: crate::profile::ProfileDefs,
+    /// `rooms.ron`: the room types.
+    pub rooms: Vec<crate::rooms::RoomTypeDef>,
 }
 
 impl GameData {
@@ -195,7 +278,37 @@ impl GameData {
         (1..=self.walls.len()).map(|i| WallId(i as u8))
     }
 
+    /// Whether walkers can step through walls of this type (a doorway).
+    /// False for no wall and for unknown types.
+    pub fn wall_passable(&self, id: WallId) -> bool {
+        self.wall(id).is_some_and(|def| def.passable)
+    }
+
     pub fn map(&self, id: &str) -> Option<&MapDef> {
         self.maps.iter().find(|def| def.id == id)
+    }
+
+    pub fn good(&self, id: &str) -> Option<&GoodDef> {
+        self.goods.iter().find(|def| def.id == id)
+    }
+
+    pub fn ship(&self, id: &str) -> Option<&ShipDef> {
+        self.ships.iter().find(|def| def.id == id)
+    }
+
+    pub fn species(&self, id: &str) -> Option<&SpeciesDef> {
+        self.species.iter().find(|def| def.id == id)
+    }
+
+    pub fn staff(&self, role: StaffRole) -> Option<&StaffDef> {
+        self.staff.iter().find(|def| def.role == role)
+    }
+
+    pub fn pest(&self, id: &str) -> Option<&crate::pests::PestDef> {
+        self.pests.iter().find(|def| def.id == id)
+    }
+
+    pub fn room_type(&self, id: &str) -> Option<&crate::rooms::RoomTypeDef> {
+        self.rooms.iter().find(|def| def.id == id)
     }
 }

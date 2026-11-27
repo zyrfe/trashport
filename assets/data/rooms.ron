@@ -1,0 +1,257 @@
+// Room types: what a player can designate an area of floor as. Loaded by
+// server and client at startup. A room works when it meets every rule below;
+// otherwise its checklist says what is missing.
+//
+// id:                 stable id, used in commands and save files
+// name:               display name
+// description:        one line of flavour for the UI
+// color:              sRGB tint for the room's floor in the client
+// min_tiles:          fewest tiles it may have (default 1)
+// min_width:          it must contain a square of floor this wide (default 1)
+// required:           objects it must contain, as (tag, count), with an
+//                     optional label and plural for the checklist. Tags are
+//                     in objects.ron. An object counts for a room when its
+//                     whole footprint is inside it.
+// optional:           objects that raise its quality, as (tag, points, max):
+//                     points for each, counting at most max of them
+// serves:             needs a working room serves: thirst, hunger, toilet,
+//                     rest, shopping, fun, staff_break
+// capacity:           customers served at once per need, as (need, tag, per):
+//                     per place offered by objects with that tag. A model's
+//                     <tag>_N sockets are its places, else it offers one. A
+//                     served need with no rule gets one per service point.
+// service:            tags of the objects where customers are served; each
+//                     such object is a service point
+// staff:              staff it needs to work, as (role, count). Roles are the
+//                     staff crate's ids
+// enclosure:          open (default; open-fronted bays are fine) or enclosed
+//                     (walls on every boundary edge except entrances)
+// max_entrance_width: for enclosed rooms, the widest a doorway may be (default 2)
+// cost_per_tile:      credits per tile to designate (default 0)
+// staff_only:         only staff use it (default false)
+// names:              given to new rooms of this type, in order, while unused
+// mess_multiplier:    how much faster than plain floor it gets dirty (default
+//                     1.0): restrooms and diners high, lounges low
+//
+// An enclosed room's ways in are doorways (the doorway wall type), gaps no
+// wider than max_entrance_width, or the foot or top of stairs. A room works
+// only if walkers arriving at the site's edge or on a landing pad can reach
+// one of them. Stairs may stand in a room; their tiles do not count towards
+// its size, and the stairwell above is a hole, not part of any room.
+[
+    (
+        id: "shop",
+        name: "Tat Shop",
+        description: "Sells souvenirs nobody needs to travellers who will regret them by the next star.",
+        color: (226, 178, 64),
+        min_tiles: 12,
+        min_width: 3,
+        required: [
+            (tag: "counter", count: 1),
+            (tag: "shelf", count: 2, label: Some("shelf"), plural: Some("shelves")),
+        ],
+        optional: [
+            (tag: "shelf", points: 4, max: 6),
+            (tag: "decor", points: 4, max: 3),
+            (tag: "sign", points: 6, max: 1),
+            (tag: "bin", points: 3, max: 1),
+        ],
+        serves: [shopping],
+        capacity: [(need: shopping, tag: "shelf", per: 2)],
+        service: ["counter"],
+        staff: Some((role: "clerk", count: 1)),
+        cost_per_tile: 15,
+        mess_multiplier: 1.0,
+        names: [
+            "Bits & Bobs",
+            "The Knick-Knackery",
+            "Overpriced Oddments",
+            "Souvenirs of Dubious Origin",
+            "Tat Emporium",
+        ],
+    ),
+    (
+        id: "diner",
+        name: "Greasy Spoon",
+        description: "Hot meals, cold coffee, and a cook who learned everything from a crashed freighter's manual.",
+        color: (214, 92, 62),
+        min_tiles: 16,
+        min_width: 4,
+        required: [
+            (tag: "counter", count: 1),
+            (tag: "cooker", count: 1),
+            (tag: "table", count: 2),
+        ],
+        optional: [
+            (tag: "table", points: 3, max: 8),
+            (tag: "decor", points: 4, max: 3),
+            (tag: "sign", points: 6, max: 1),
+            (tag: "bin", points: 3, max: 2),
+        ],
+        serves: [hunger, thirst],
+        capacity: [
+            (need: hunger, tag: "seat", per: 1),
+            (need: thirst, tag: "seat", per: 1),
+        ],
+        service: ["counter"],
+        staff: Some((role: "cook", count: 1)),
+        cost_per_tile: 25,
+        mess_multiplier: 1.8,
+        names: [
+            "Greasy Joe's",
+            "The Grease Pit",
+            "Mystery Meat Cafe",
+            "Crater Grill",
+            "Lukewarm Larry's",
+        ],
+    ),
+    (
+        id: "snack_bar",
+        name: "Snack Shack",
+        description: "Crisps, fizz and things on sticks. Mostly sticks.",
+        color: (240, 138, 42),
+        min_tiles: 6,
+        min_width: 2,
+        required: [
+            (tag: "counter", count: 1),
+            (tag: "cabinet", count: 1),
+        ],
+        optional: [
+            (tag: "cabinet", points: 4, max: 4),
+            (tag: "seat", points: 3, max: 4),
+            (tag: "decor", points: 3, max: 2),
+            (tag: "sign", points: 6, max: 1),
+            (tag: "bin", points: 3, max: 1),
+        ],
+        serves: [thirst, hunger],
+        capacity: [
+            (need: thirst, tag: "counter", per: 4),
+            (need: hunger, tag: "counter", per: 4),
+        ],
+        service: ["counter", "cabinet"],
+        staff: Some((role: "clerk", count: 1)),
+        cost_per_tile: 10,
+        mess_multiplier: 1.4,
+        names: [
+            "The Munch Hatch",
+            "Fizz & Chips",
+            "Stick-Based Foods",
+            "Snack Attack",
+        ],
+    ),
+    (
+        id: "restroom",
+        name: "Relief Station",
+        description: "Somewhere to go when you have got to go. Walls are not optional. Please.",
+        color: (82, 168, 220),
+        min_tiles: 4,
+        min_width: 2,
+        required: [
+            (tag: "toilet", count: 1),
+            (tag: "sink", count: 1),
+        ],
+        optional: [
+            (tag: "toilet", points: 3, max: 6),
+            (tag: "sink", points: 2, max: 4),
+            (tag: "decor", points: 4, max: 2),
+            (tag: "sign", points: 6, max: 1),
+            (tag: "bin", points: 3, max: 1),
+        ],
+        serves: [toilet],
+        capacity: [(need: toilet, tag: "toilet", per: 1)],
+        service: ["toilet", "sink"],
+        enclosure: enclosed,
+        max_entrance_width: 2,
+        cost_per_tile: 20,
+        mess_multiplier: 2.5,
+        names: [
+            "The Facilities",
+            "Splash Zone",
+            "The Throne Room",
+            "Relief Station",
+        ],
+    ),
+    (
+        id: "staff_room",
+        name: "Staff Hideout",
+        description: "Where staff hide from customers, and from you. Lockers and a sad sofa.",
+        color: (148, 150, 162),
+        min_tiles: 6,
+        min_width: 2,
+        required: [
+            (tag: "locker", count: 1),
+            (tag: "seat", count: 1),
+        ],
+        optional: [
+            (tag: "seat", points: 3, max: 3),
+            (tag: "cabinet", points: 6, max: 1),
+            (tag: "decor", points: 4, max: 2),
+            (tag: "bin", points: 2, max: 1),
+        ],
+        serves: [staff_break],
+        capacity: [(need: staff_break, tag: "seat", per: 1)],
+        service: ["locker"],
+        staff_only: true,
+        cost_per_tile: 5,
+        mess_multiplier: 0.8,
+        names: [
+            "Staff Hideout",
+            "The Skive Den",
+            "Break Bunker",
+        ],
+    ),
+    (
+        id: "lounge",
+        name: "Loiter Lounge",
+        description: "Comfy seats for people with nowhere to be. They stay calm; you stay paid.",
+        color: (150, 112, 204),
+        min_tiles: 9,
+        min_width: 3,
+        required: [
+            (tag: "seat", count: 2),
+            (tag: "decor", count: 1, label: Some("bit of decor"), plural: Some("bits of decor")),
+        ],
+        optional: [
+            (tag: "seat", points: 2, max: 8),
+            (tag: "decor", points: 4, max: 4),
+            (tag: "sign", points: 4, max: 1),
+            (tag: "bin", points: 3, max: 2),
+            (tag: "cabinet", points: 4, max: 2),
+        ],
+        serves: [rest],
+        capacity: [(need: rest, tag: "seat", per: 1)],
+        cost_per_tile: 10,
+        mess_multiplier: 0.6,
+        names: [
+            "The Waiting Place",
+            "Comfy Corner",
+            "The Chill Zone",
+            "Loiter Lounge",
+        ],
+    ),
+    (
+        id: "workshop",
+        name: "Tinker Shed",
+        description: "Where things are taken apart in the name of progress, and occasionally put back.",
+        color: (118, 168, 92),
+        min_tiles: 6,
+        min_width: 2,
+        required: [
+            (tag: "workbench", count: 1),
+        ],
+        optional: [
+            (tag: "workbench", points: 6, max: 2),
+            (tag: "decor", points: 2, max: 2),
+            (tag: "bin", points: 2, max: 1),
+        ],
+        service: ["workbench"],
+        staff_only: true,
+        cost_per_tile: 15,
+        mess_multiplier: 1.2,
+        names: [
+            "Tinker Shed",
+            "The Bodge Bay",
+            "Spanner Works",
+        ],
+    ),
+]

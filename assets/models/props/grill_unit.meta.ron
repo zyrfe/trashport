@@ -1,0 +1,8 @@
+(
+    id: "grill_unit",
+    category: "props",
+    bounds: (min: (-0.98, 0.0, -0.46), max: (0.98, 1.985, 0.5)),
+    sockets: { "staff": (translation: (0.0, 0.0, 0.8), yaw: 3.1416) },
+    animations: [],
+    triangles: 4757,
+)

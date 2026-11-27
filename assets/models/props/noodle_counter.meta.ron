@@ -1,0 +1,11 @@
+(
+    id: "noodle_counter",
+    category: "props",
+    bounds: (min: (-0.99, 0.0, -0.47), max: (0.99, 2.13, 0.497)),
+    sockets: {
+        "staff": (translation: (0.0, 0.0, -0.8), yaw: 0.0),
+        "use": (translation: (0.0, 0.0, 0.8), yaw: 3.1416),
+    },
+    animations: [],
+    triangles: 4902,
+)

@@ -5,6 +5,7 @@ use bevy::mesh::Indices;
 use bevy::prelude::*;
 use bevy::render::render_resource::PrimitiveTopology;
 use grid::Grid;
+use protocol::build::WallId;
 use protocol::coords::{
     CHUNK_SIZE, ChunkKey, Edge, EdgeAxis, TilePos, Vertex, WALL_THICKNESS, level_floor_y,
 };
@@ -21,7 +22,11 @@ pub struct MeshBuilder {
     positions: Vec<[f32; 3]>,
     normals: Vec<[f32; 3]>,
     colors: Vec<[f32; 4]>,
+    uvs: Vec<[f32; 2]>,
     indices: Vec<u32>,
+    /// Written into `uv.x` of every vertex added from now on. Floors use it
+    /// to tell the surface shader which pattern to draw.
+    pub tag: f32,
 }
 
 /// Which faces of a box to emit.
@@ -67,6 +72,7 @@ impl MeshBuilder {
             self.positions.push(corner.to_array());
             self.normals.push(normal.to_array());
             self.colors.push(color);
+            self.uvs.push([self.tag, 0.0]);
         }
         self.indices
             .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
@@ -159,6 +165,7 @@ impl MeshBuilder {
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.positions)
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals)
         .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.colors)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.uvs)
         .with_inserted_indices(Indices::U32(self.indices))
     }
 }
@@ -194,18 +201,10 @@ pub fn floor_mesh(grid: &Grid, data: &GameData, key: ChunkKey) -> MeshBuilder {
             continue;
         }
         let tile = key.tile(index);
-        let color = data
-            .floor(protocol::build::FloorId(floor))
-            .map_or([0.6, 0.6, 0.6, 1.0], |def| linear(def.color));
-        // A faint checker so the tiles read.
-        let color = shade(
-            color,
-            if (tile.x + tile.z) % 2 == 0 {
-                1.0
-            } else {
-                0.94
-            },
-        );
+        let def = data.floor(protocol::build::FloorId(floor));
+        let color = def.map_or([0.6, 0.6, 0.6, 1.0], |def| linear(def.color));
+        // The surface shader draws the joints and variation for the type.
+        mesh.tag = def.map_or(2.0, |def| crate::surface::floor_pattern(&def.id));
         let open = |dx, dz| !grid.has_floor(tile.offset(dx, dz));
         mesh.cuboid(
             Vec3::new(tile.x as f32, bottom, tile.z as f32),
@@ -228,7 +227,49 @@ pub fn floor_mesh(grid: &Grid, data: &GameData, key: ChunkKey) -> MeshBuilder {
 /// and a post at every corner where walls meet, so runs, corners and
 /// T-junctions join cleanly.
 pub fn wall_mesh(grid: &Grid, data: &GameData, key: ChunkKey, height: f32) -> MeshBuilder {
-    let mut mesh = MeshBuilder::default();
+    wall_meshes(grid, data, key, height, false).0
+}
+
+/// Like [`wall_mesh`], but with `model_posts` the corners, ends and
+/// junctions are left out of the mesh and returned as positions instead, for
+/// drawing the `wall_post` model there. Straight joints keep a plain filler.
+pub fn wall_meshes(
+    grid: &Grid,
+    data: &GameData,
+    key: ChunkKey,
+    height: f32,
+    model_posts: bool,
+) -> (MeshBuilder, Vec<Vec3>) {
+    let layout = wall_layout(grid, data, key, height, model_posts, &|_| false);
+    (layout.slabs, layout.posts)
+}
+
+/// How one chunk's walls are drawn.
+#[derive(Default)]
+pub struct WallLayout {
+    /// Walls drawn as plain slabs, and fillers at straight joints.
+    pub slabs: MeshBuilder,
+    /// Where the post model stands: corners, ends and junctions.
+    pub posts: Vec<Vec3>,
+    /// Edges drawn with their wall type's model, such as the corrugated panel.
+    pub panels: Vec<(Edge, WallId)>,
+}
+
+/// Lays out a chunk's walls. Walls whose type `has_model` are returned as
+/// panels instead of slabs; with `model_posts`, corners, ends and junctions
+/// are returned as post positions. A straight joint between two panels needs
+/// nothing, since panels tile end to end; any other straight joint gets a
+/// plain filler.
+pub fn wall_layout(
+    grid: &Grid,
+    data: &GameData,
+    key: ChunkKey,
+    height: f32,
+    model_posts: bool,
+    has_model: &dyn Fn(WallId) -> bool,
+) -> WallLayout {
+    let mut layout = WallLayout::default();
+    let mesh = &mut layout.slabs;
     let half = WALL_THICKNESS * 0.5;
     let base = level_floor_y(key.level);
     let color_of = |edge: Edge| {
@@ -262,6 +303,10 @@ pub fn wall_mesh(grid: &Grid, data: &GameData, key: ChunkKey, height: f32) -> Me
                         ),
                     ),
                 };
+                if has_model(WallId(wall)) {
+                    layout.panels.push((edge, WallId(wall)));
+                    continue;
+                }
                 let faces = match edge.axis {
                     EdgeAxis::X => Faces {
                         pos_x: false,
@@ -295,6 +340,14 @@ pub fn wall_mesh(grid: &Grid, data: &GameData, key: ChunkKey, height: f32) -> Me
                 continue;
             };
             let at = vertex.world();
+            let straight = is_straight_joint(grid, vertex);
+            if model_posts && !straight {
+                layout.posts.push(at);
+                continue;
+            }
+            if straight && grid.walls_at(vertex).all(|(_, wall)| has_model(wall)) {
+                continue;
+            }
             mesh.cuboid(
                 Vec3::new(at.x - half, base, at.z - half),
                 Vec3::new(at.x + half, base + height, at.z + half),
@@ -303,13 +356,40 @@ pub fn wall_mesh(grid: &Grid, data: &GameData, key: ChunkKey, height: f32) -> Me
             );
         }
     }
-    mesh
+    layout
+}
+
+/// Where a wall model stands on `edge`: centred on the edge, turned to run
+/// along it, squashed to `height`. Every other panel is turned round so the
+/// streaks and stains do not repeat in step.
+pub fn panel_transform(edge: Edge, height: f32) -> Transform {
+    let mut yaw = match edge.axis {
+        EdgeAxis::X => 0.0,
+        EdgeAxis::Z => std::f32::consts::FRAC_PI_2,
+    };
+    let hash = (edge.x.wrapping_mul(73_856_093) ^ edge.z.wrapping_mul(19_349_663)) as u32;
+    if (hash >> 3) & 1 == 1 {
+        yaw += std::f32::consts::PI;
+    }
+    Transform::from_translation(edge.center())
+        .with_rotation(Quat::from_rotation_y(yaw))
+        .with_scale(Vec3::new(1.0, height / protocol::coords::WALL_HEIGHT, 1.0))
+}
+
+/// Whether exactly two walls meet at `vertex` and they continue in a line.
+pub fn is_straight_joint(grid: &Grid, vertex: Vertex) -> bool {
+    // Edges come east, south, west, north.
+    let present = vertex.edges().map(|edge| !grid.wall(edge).is_none());
+    matches!(
+        present,
+        [true, false, true, false] | [false, true, false, true]
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use protocol::build::{FloorId, WallId};
+    use protocol::build::FloorId;
 
     #[test]
     fn floors_skip_shared_faces() {
@@ -334,5 +414,35 @@ mod tests {
         // Each segment: top and two long sides = 3 quads. Corners at (0,0),
         // (1,0), (2,0) and (2,1): 4 posts of 5 quads.
         assert_eq!(mesh.indices.len(), (3 * 3 + 4 * 5) * 6);
+        // With model posts, the corner and the three ends become posts and
+        // only the straight joint at (1, 0) keeps a filler.
+        let (mesh, posts) = wall_meshes(&grid, &data, ChunkKey::new(0, 0, 0), 3.0, true);
+        assert_eq!(mesh.indices.len(), (3 * 3 + 5) * 6);
+        assert_eq!(posts.len(), 3);
+    }
+
+    #[test]
+    fn panel_walls_leave_the_slabs_and_need_no_fillers() {
+        let mut grid = Grid::default();
+        let data = GameData::default();
+        // A straight run of three panels: two straight joints, two ends.
+        for x in 0..3 {
+            grid.set_wall(TilePos::new(x, 0, 0).north_edge(), WallId(1));
+        }
+        let layout = wall_layout(
+            &grid,
+            &data,
+            ChunkKey::new(0, 0, 0),
+            3.0,
+            true,
+            &|wall| wall == WallId(1),
+        );
+        assert_eq!(layout.panels.len(), 3);
+        assert_eq!(layout.posts.len(), 2);
+        assert!(layout.slabs.is_empty());
+        // A panel turns to run along a Z edge.
+        let along_z = panel_transform(TilePos::new(4, 2, 0).west_edge(), 3.0);
+        let end = along_z.transform_point(Vec3::new(0.5, 0.0, 0.0));
+        assert!((end.x - 4.0).abs() < 1e-5, "{end}");
     }
 }

@@ -1,0 +1,114 @@
+// Pests. Loaded by server and client at startup. Each pest lives in nests:
+// the server simulates a nest as a population number, and clients draw the
+// nest model and a handful of critters from it.
+//
+// id:           stable id, used in save files
+// name:         display name
+// model:        critter model under assets/models/characters/
+// nest_model:   nest model under assets/models/props/ (default "pest_nest")
+// description:  flavour text
+//
+// Behaviours are chosen by data. Each has one kind for now; more pest types
+// (hitchhikers in cargo, swarms through vents, spreading growths) add kinds.
+//
+// food:         what feeds a nest, measured within `radius` tiles of it
+//   scavenger   eats the mess: `grime` food per point of grime above
+//               `grime_floor` on each tile, `litter` per piece of litter, up
+//               to `bin` per bin filled past `bin_overfull` of its capacity
+//               (all of it when full), and `stock` per unit of the goods in
+//               `eats` on nearby shelves, at most `stock_cap` per shelf.
+//               Mess, bins and shelves inside a room that holds food (a
+//               diner or snack bar, a shop with stock, or any room with
+//               shelves of what it eats) count `food_room` times over
+//               (default 1), and nests prefer a sheltered spot in such a
+//               room.
+//               With food_per_critter 1, food reads as critters supported
+// arrival:      how new nests appear
+//   breeds      where at least `food` has been within reach for `hours` game
+//               hours running, a nest appears with `chance_per_hour`, with
+//               `population` critters, on a sheltered tile: a corner, beside
+//               a bin, behind an object. Never in the open or in front of a
+//               counter. A clean port gets none.
+// growth:       a nest grows towards food / `food_per_critter` critters,
+//               logistically at `per_day`; critters beyond what the food
+//               supports die off at `starve_per_day` of the excess per day
+// spread:       a nest of `population` or more seeds a new one within
+//               `radius` tiles with `chance_per_hour`, moving `share` of its
+//               critters there. Nests keep `spacing` tiles apart
+// damage:       every listed harm, all at once
+//   eats_stock  eats `per_critter_per_day` units per critter of the goods in
+//               `eats` from shelves within `reach` tiles. The units vanish
+//               from the shelf; the shelf reorders and pays wholesale again
+//   fouls       adds grime to tiles within `radius`
+//   chews       wears objects within `reach` tiles (chewed cables), in wear
+//               points per critter per day, shared among them
+// discovery:    a nest is seen when anyone walks within `radius` metres, or
+//               when it reaches `population`. Only seen nests post jobs
+// Research's pest_growth factor multiplies growth and the chance of every
+// new nest (arrival, spreading, survivors re-seeding).
+//
+// control:      a seen nest posts a ClearNest job of `clear_work`. When it
+//               is done and the food is still there, `survivors` of the
+//               critters re-seed nearby with `reseed_chance`. A pest_trap
+//               within `trap.radius` tiles multiplies growth and the chance
+//               of arrival, and catches `catch_per_day` critters a day
+[
+    (
+        id: "scuttler",
+        name: "Scuttler",
+        model: "scuttler",
+        nest_model: "pest_nest",
+        description: "A small trash-crab with big opinions about leftovers. Never alone for long.",
+        food: scavenger(
+            radius: 4,
+            grime: 0.01,
+            grime_floor: 40,
+            litter: 1.0,
+            bin_overfull: 0.75,
+            bin: 10.0,
+            stock: 0.1,
+            stock_cap: 2.0,
+            eats: [Food, Drink, Meal],
+            food_room: 1.6,
+        ),
+        arrival: breeds(
+            food: 25.0,
+            hours: 6.0,
+            chance_per_hour: 0.25,
+            population: 3,
+        ),
+        growth: (
+            food_per_critter: 1.0,
+            per_day: 1.5,
+            starve_per_day: 0.8,
+            max_population: 120,
+        ),
+        spread: (
+            population: 25,
+            chance_per_hour: 0.06,
+            radius: 10,
+            spacing: 5,
+            share: 0.2,
+        ),
+        damage: [
+            eats_stock(reach: 5, per_critter_per_day: 0.75),
+            fouls(radius: 1, grime_per_critter_per_day: 2.0),
+            chews(reach: 3, wear_per_critter_per_day: 0.3),
+        ],
+        discovery: (
+            radius: 2.5,
+            population: 20,
+        ),
+        control: (
+            clear_work: 60,
+            reseed_chance: 0.5,
+            survivors: 0.15,
+            trap: (
+                radius: 5,
+                growth: 0.4,
+                catch_per_day: 4.0,
+                arrival: 0.2,
+            ),
+        ),
+    ),
+]

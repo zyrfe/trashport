@@ -1,0 +1,8 @@
+(
+    id: "wet_floor_sign",
+    category: "props",
+    bounds: (min: (-0.1698, -0.0025, -0.1555), max: (0.1698, 0.6606, 0.1555)),
+    sockets: {},
+    animations: [],
+    triangles: 1278,
+)

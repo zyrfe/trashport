@@ -61,14 +61,19 @@ pub(crate) struct Terrain;
 pub(crate) fn build_terrain(
     mut commands: Commands,
     site: Option<Res<Site>>,
+    surfaces: Res<crate::surface::Surfaces>,
     existing: Query<Entity, With<Terrain>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     let Some(site) = site else { return };
-    if !site.is_changed() {
+    if !site.is_changed() && !surfaces.is_changed() {
         return;
     }
+    // The ground reads the level 0 grime texture, like the floors.
+    let Some(ground_material) = surfaces.ground.clone() else {
+        return;
+    };
     for entity in &existing {
         commands.entity(entity).despawn();
     }
@@ -83,7 +88,7 @@ pub(crate) fn build_terrain(
     commands.spawn((
         Terrain,
         Mesh3d(meshes.add(ground_mesh(&site))),
-        MeshMaterial3d(material.clone()),
+        MeshMaterial3d(ground_material),
     ));
     commands.spawn((
         Terrain,

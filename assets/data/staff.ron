@@ -1,0 +1,44 @@
+// Staff the port can hire. Loaded by server and client at startup.
+//
+// role:        Janitor | Technician | Clerk | Cook. Janitors and technicians
+//              take jobs from the board; clerks and cooks are assigned to a
+//              room (rooms.ron names them "clerk" and "cook") and work a post
+//              there: a counter's staff side, a grill
+// name:        display name of the role
+// hire_fee:    paid once when hired, in credits
+// wage:        paid every game day at the rollover, in credits. If the wallet
+//              cannot cover the payroll, staff stop working until it can
+// description: flavour text for the UI
+//
+// How fast staff tire and how long breaks last is in
+// crates/peons/src/tuning.rs.
+[
+    (
+        role: Janitor,
+        name: "Janitor",
+        hire_fee: 150,
+        wage: 120,
+        description: "Mops, sweeps, empties bins. Has seen things in the vents.",
+    ),
+    (
+        role: Technician,
+        name: "Technician",
+        hire_fee: 250,
+        wage: 180,
+        description: "Fixes anything with a wrench and a firm word.",
+    ),
+    (
+        role: Clerk,
+        name: "Clerk",
+        hire_fee: 120,
+        wage: 110,
+        description: "Smiles at customers. Mostly at the ones who pay.",
+    ),
+    (
+        role: Cook,
+        name: "Cook",
+        hire_fee: 200,
+        wage: 150,
+        description: "Learned to cook from a crashed freighter's manual. Most of it.",
+    ),
+]

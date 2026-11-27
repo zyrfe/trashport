@@ -1,0 +1,379 @@
+// Research projects: the road from gas station to spaceport. Loaded by
+// server and client at startup. Rules and funding: crates/research.
+//
+// id:          stable id, used in commands, objectives and save files
+// name:        display name
+// branch:      Profile (attracts more and better ships), Efficiency (works
+//              faster or cheaper) or Capability (does something new)
+// description: one funny line
+// cost:        research points to complete it
+// requires:    project ids that must be completed first
+// class:       the lowest port class (id in port_classes.ron) at which it
+//              can be researched
+// effects:     what completing it does:
+//                Unlock("object_id")       the object can be built. An object
+//                                          any non-planned project unlocks
+//                                          cannot be built until one is done
+//                UnlockRoom("room_type")   rooms of the type (rooms.ron) can be
+//                                          designated, likewise
+//                Factor(key, by)           multiplies a modifier; several
+//                                          projects on one key multiply
+//                Bonus(key, add)           adds to a modifier; several add up
+//                RoomQuality("room_type", points)
+//                                          every room of the type gains quality
+//                                          points; several projects add up
+//                Capability(flag)          the port gains a capability
+//              Factor keys: fuel_flow_rate, tank_capacity, shelf_capacity,
+//              wholesale_cost, restock_delivery_time, price_tolerance,
+//              staff_walk_speed, staff_work_speed, grime_buildup, wear_rate,
+//              pest_growth, ship_arrival_rate, landing_fee_tolerance,
+//              research_speed, appeal. Bonus keys: reputation, appeal.
+//              Where each is applied: protocol::research::Factor and Bonus.
+//              Capabilities: hazardous_cargo, ship_repairs, large_ships,
+//              customs, baggage, passengers, ammonia_atmosphere.
+// planned:     true for something not in the game yet. Shown as "coming
+//              later", cannot be researched, and its Unlock effects lock
+//              nothing, so the object can be added and tested freely.
+//
+// The gas-station kit (landing pad, fuel pump, fuel tank, drink and food
+// cabinets, bench, trash bin, pad light and the tinkering bench) has no
+// rule and is unlocked from the start, and so is the snack bar room.
+//
+// Rooms are what the classes mostly open (port_classes.ron): the Truck Stop
+// opens the diner, lounge and restroom, with stairs and the cookers; the
+// Waystation opens the shop and workshop, with shop shelves and racks. The
+// staff room comes with Help Wanted. Projects here make each room type
+// better once it is open.
+[
+    // -- Gas Station ---------------------------------------------------------
+    (
+        id: "neon_dreams",
+        name: "Neon Dreams",
+        branch: Profile,
+        description: "Ships, like moths, cannot resist a buzzing tube of noble gas.",
+        cost: 20,
+        class: "gas_station",
+        effects: [Unlock("neon_sign")],
+    ),
+    (
+        id: "help_wanted",
+        name: "Help Wanted",
+        branch: Capability,
+        description: "A locker, a lanyard and a job description written in crayon.",
+        cost: 15,
+        class: "gas_station",
+        effects: [Unlock("staff_locker"), UnlockRoom("staff_room")],
+    ),
+    (
+        id: "pest_control",
+        name: "Pest Control for Beginners",
+        branch: Capability,
+        description: "Step one: stop giving them names.",
+        cost: 20,
+        class: "gas_station",
+        effects: [Unlock("pest_trap")],
+    ),
+    (
+        id: "bulk_buying",
+        name: "Bulk Buying",
+        branch: Efficiency,
+        description: "Buy fizz by the pallet. Store it under the other pallet.",
+        cost: 25,
+        class: "gas_station",
+        effects: [Factor(wholesale_cost, 0.9)],
+    ),
+    (
+        id: "fatter_hoses",
+        name: "Fatter Hoses",
+        branch: Efficiency,
+        description: "Same pump, wider hose, alarming new noises.",
+        cost: 30,
+        class: "gas_station",
+        effects: [Factor(fuel_flow_rate, 1.25)],
+    ),
+
+    // -- Truck Stop ----------------------------------------------------------
+    (
+        id: "roadside_charm",
+        name: "Roadside Charm",
+        branch: Profile,
+        description: "Bunting. So much bunting.",
+        cost: 60,
+        requires: ["neon_dreams"],
+        class: "truck_stop",
+        effects: [Factor(appeal, 1.25)],
+    ),
+    (
+        id: "loyalty_cards",
+        name: "Loyalty Punch Cards",
+        branch: Profile,
+        description: "Ten punches and the eleventh fizz is very slightly cheaper.",
+        cost: 70,
+        class: "truck_stop",
+        effects: [Factor(price_tolerance, 1.06), Bonus(reputation, 3.0)],
+    ),
+    (
+        id: "deeper_tanks",
+        name: "Deeper Tanks",
+        branch: Efficiency,
+        description: "Dig the hole a bit further. Mind the magma.",
+        cost: 80,
+        requires: ["fatter_hoses"],
+        class: "truck_stop",
+        effects: [Factor(tank_capacity, 1.5)],
+    ),
+    (
+        id: "shelf_stacking",
+        name: "Competitive Shelf Stacking",
+        branch: Efficiency,
+        description: "Stack it high and pray it holds.",
+        cost: 60,
+        class: "truck_stop",
+        effects: [Factor(shelf_capacity, 1.4)],
+    ),
+    (
+        id: "express_freight",
+        name: "Express Freight Account",
+        branch: Efficiency,
+        description: "The courier now runs. Mostly away from things.",
+        cost: 75,
+        requires: ["bulk_buying"],
+        class: "truck_stop",
+        effects: [Factor(restock_delivery_time, 0.7)],
+    ),
+    (
+        id: "mop_theory",
+        name: "Applied Mop Theory",
+        branch: Efficiency,
+        description: "First you wet the floor. Then, crucially, you floor the wet.",
+        cost: 65,
+        requires: ["help_wanted"],
+        class: "truck_stop",
+        effects: [Factor(grime_buildup, 0.8), Factor(staff_work_speed, 1.1)],
+    ),
+    (
+        id: "secret_sauce",
+        name: "Secret Sauce",
+        branch: Profile,
+        description: "Nobody knows what is in it. Least of all the cook.",
+        cost: 70,
+        class: "truck_stop",
+        effects: [RoomQuality("diner", 12), Factor(price_tolerance, 1.03)],
+    ),
+    (
+        id: "air_freshener",
+        name: "Industrial Air Freshener",
+        branch: Profile,
+        description: "Pine, lemon or 'Ocean'. It is always 'Ocean'.",
+        cost: 55,
+        class: "truck_stop",
+        effects: [RoomQuality("restroom", 12), Bonus(reputation, 1.0)],
+    ),
+    (
+        id: "passenger_lounge",
+        name: "Passenger Lounge",
+        branch: Capability,
+        description: "Soft chairs, hard drinks and a window onto someone else's ship.",
+        cost: 90,
+        class: "truck_stop",
+        effects: [Capability(passengers), RoomQuality("lounge", 15), Bonus(appeal, 2.0)],
+    ),
+    (
+        id: "hazmat_permit",
+        name: "Hazmat Permit",
+        branch: Capability,
+        description: "Permission to store things that glow, hum, or both.",
+        cost: 90,
+        class: "truck_stop",
+        effects: [Capability(hazardous_cargo)],
+        planned: true,
+    ),
+
+    // -- Waystation ----------------------------------------------------------
+    (
+        id: "asteroid_billboards",
+        name: "Asteroid Billboards",
+        branch: Profile,
+        description: "Your face, forty metres high, carved into a passing rock.",
+        cost: 160,
+        requires: ["roadside_charm"],
+        class: "waystation",
+        effects: [Factor(ship_arrival_rate, 1.15)],
+    ),
+    (
+        id: "fee_psychology",
+        name: "Fee Psychology",
+        branch: Profile,
+        description: "Call it a 'docking experience surcharge'. They'll pay it.",
+        cost: 180,
+        requires: ["loyalty_cards"],
+        class: "waystation",
+        effects: [Factor(landing_fee_tolerance, 1.3)],
+    ),
+    (
+        id: "quick_lube",
+        name: "Quick-Lube Bearings",
+        branch: Efficiency,
+        description: "Everything squeaks less, including the staff.",
+        cost: 150,
+        class: "waystation",
+        effects: [Factor(wear_rate, 0.75)],
+    ),
+    (
+        id: "sneaker_budget",
+        name: "Staff Sneaker Budget",
+        branch: Efficiency,
+        description: "Velcro is a performance enhancer.",
+        cost: 140,
+        requires: ["help_wanted"],
+        class: "waystation",
+        effects: [Factor(staff_walk_speed, 1.2)],
+    ),
+    (
+        id: "peer_review",
+        name: "Peer Review",
+        branch: Efficiency,
+        description: "Two tinkerers argue loudly. Science happens.",
+        cost: 200,
+        class: "waystation",
+        effects: [Factor(research_speed, 1.25)],
+    ),
+    (
+        id: "visual_merchandising",
+        name: "Visual Merchandising",
+        branch: Profile,
+        description: "Put the snow globes at eye level. Every eye level.",
+        cost: 170,
+        requires: ["shelf_stacking"],
+        class: "waystation",
+        effects: [RoomQuality("shop", 12), Factor(shelf_capacity, 1.15)],
+    ),
+    (
+        id: "tool_wall",
+        name: "Tool Wall",
+        branch: Efficiency,
+        description: "Draw round every spanner so you know which one is missing.",
+        cost: 160,
+        class: "waystation",
+        effects: [RoomQuality("workshop", 12), Factor(research_speed, 1.1)],
+    ),
+    (
+        id: "ship_repair_bay",
+        name: "Ship Repair Bay",
+        branch: Capability,
+        description: "Hit it with a spanner until it flies again.",
+        cost: 250,
+        class: "waystation",
+        effects: [Capability(ship_repairs), Unlock("ship_repair_bay")],
+        planned: true,
+    ),
+    (
+        id: "wide_body_pads",
+        name: "Wide-Body Pads",
+        branch: Capability,
+        description: "A second pad size, for ships that are mostly cargo hold and pride.",
+        cost: 280,
+        class: "waystation",
+        effects: [Capability(large_ships), Unlock("large_landing_pad")],
+        planned: true,
+    ),
+
+    // -- Regional Port -------------------------------------------------------
+    (
+        id: "regional_branding",
+        name: "Regional Branding",
+        branch: Profile,
+        description: "Consultants made the logo slightly bluer. It cost a fortune.",
+        cost: 400,
+        requires: ["asteroid_billboards"],
+        class: "regional_port",
+        effects: [Factor(ship_arrival_rate, 1.15), Factor(appeal, 1.2), Bonus(reputation, 4.0)],
+    ),
+    (
+        id: "featured_listing",
+        name: "Featured Listing",
+        branch: Profile,
+        description: "A glowing review in Space Trucker Monthly. You wrote it.",
+        cost: 380,
+        requires: ["fee_psychology"],
+        class: "regional_port",
+        effects: [Bonus(appeal, 5.0), Bonus(reputation, 2.0)],
+    ),
+    (
+        id: "pheromone_traps",
+        name: "Pheromone Traps",
+        branch: Efficiency,
+        description: "Irresistible to vermin. Smells like feet to everyone else.",
+        cost: 350,
+        requires: ["pest_control"],
+        class: "regional_port",
+        effects: [Factor(pest_growth, 0.7)],
+    ),
+    (
+        id: "robotic_pump_arms",
+        name: "Robotic Pump Arms",
+        branch: Efficiency,
+        description: "It refuels the ship, then waves. Nobody taught it to wave.",
+        cost: 450,
+        requires: ["deeper_tanks"],
+        class: "regional_port",
+        effects: [Factor(fuel_flow_rate, 1.3)],
+    ),
+    (
+        id: "customs_desk",
+        name: "Customs Desk",
+        branch: Capability,
+        description: "A desk, a stamp and an officer who has seen everything twice.",
+        cost: 500,
+        requires: ["hazmat_permit"],
+        class: "regional_port",
+        effects: [Capability(customs), Unlock("customs_desk")],
+        planned: true,
+    ),
+    (
+        id: "baggage_handling",
+        name: "Baggage Handling",
+        branch: Capability,
+        description: "A conveyor belt that only occasionally eats a suitcase.",
+        cost: 550,
+        class: "regional_port",
+        effects: [Capability(baggage), Unlock("baggage_belt")],
+        planned: true,
+    ),
+
+    // -- Full-Service Spaceport ----------------------------------------------
+    (
+        id: "galactic_tourism",
+        name: "Galactic Tourism Board",
+        branch: Profile,
+        description: "Listed as 'a must-stop'. The rest of the review is just 'a must'.",
+        cost: 1000,
+        requires: ["regional_branding"],
+        class: "spaceport",
+        effects: [
+            Factor(ship_arrival_rate, 1.2),
+            Factor(landing_fee_tolerance, 1.2),
+            Bonus(reputation, 5.0),
+        ],
+    ),
+    (
+        id: "zero_g_logistics",
+        name: "Zero-G Logistics",
+        branch: Efficiency,
+        description: "Crates float straight to the shelf. Usually the right shelf.",
+        cost: 900,
+        requires: ["express_freight"],
+        class: "spaceport",
+        effects: [Factor(restock_delivery_time, 0.6), Factor(wholesale_cost, 0.9)],
+    ),
+    (
+        id: "ammonia_suites",
+        name: "Ammonia-Atmosphere Suites",
+        branch: Capability,
+        description: "For guests who breathe ammonia. Hold your nose, then your breath.",
+        cost: 1200,
+        class: "spaceport",
+        effects: [Capability(ammonia_atmosphere), Unlock("ammonia_suite")],
+        planned: true,
+    ),
+]

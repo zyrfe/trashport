@@ -1,0 +1,194 @@
+// Goods sold at the port. Loaded by server and client at startup.
+//
+// id:            stable id, used in stock slots and save files
+// name:          display name
+// kind:          Drink | Food | Fuel | Meal | Retail. Thirsty customers look
+//                for drinks, hungry ones for food; fuel is pumped into ships.
+//                Meals are cooked in a diner (stocked at cookers: the grill
+//                and the noodle counter) and cost more than cabinet food at a
+//                better margin. Retail is souvenirs, spare parts and tat,
+//                stocked on shop shelves and racks, for shoppers
+// unit:          what one unit is called
+// wholesale:     what the port pays per unit when restocking, in credits
+// fair_price:    what a typical customer thinks is reasonable. Each customer
+//                will pay up to fair_price times a personal tolerance
+//                (see crates/economy/src/tuning.rs), so most buy at the fair
+//                price and almost nobody at twice it
+// default_price: the retail price a new stock slot starts with
+// description:   flavour text for the UI
+//
+// Money is in credits with up to two decimals.
+[
+    (
+        id: "sludge_fizz",
+        name: "Sludge Fizz",
+        kind: Drink,
+        unit: "can",
+        wholesale: 1.00,
+        fair_price: 2.50,
+        default_price: 2.40,
+        description: "Carbonated swamp run-off. Now with 30% more bubbles.",
+    ),
+    (
+        id: "nebula_nectar",
+        name: "Nebula Nectar",
+        kind: Drink,
+        unit: "bottle",
+        wholesale: 7.00,
+        fair_price: 17.50,
+        default_price: 16.60,
+        description: "Squeezed from a gas cloud. Glows faintly.",
+    ),
+    (
+        id: "brine_shake",
+        name: "Brine Shake",
+        kind: Drink,
+        unit: "cup",
+        wholesale: 4.80,
+        fair_price: 12.00,
+        default_price: 11.40,
+        description: "Salty, creamy, and legally a beverage.",
+    ),
+    (
+        id: "grub_roll",
+        name: "Grub Roll",
+        kind: Food,
+        unit: "roll",
+        wholesale: 10.80,
+        fair_price: 30.00,
+        default_price: 28.50,
+        description: "A warm bun with something wriggly inside.",
+    ),
+    (
+        id: "void_noodles",
+        name: "Void Noodles",
+        kind: Food,
+        unit: "tub",
+        wholesale: 13.60,
+        fair_price: 38.00,
+        default_price: 36.10,
+        description: "Instant noodles that taste of nothing at all, intensely.",
+    ),
+    (
+        id: "crater_chips",
+        name: "Crater Chips",
+        kind: Food,
+        unit: "bag",
+        wholesale: 5.40,
+        fair_price: 15.00,
+        default_price: 14.25,
+        description: "Fried regolith. Mostly crunch.",
+    ),
+    // -- Meals: cooked in a diner. Pricier than cabinet food, better margin.
+    (
+        id: "crater_burger",
+        name: "Crater Burger",
+        kind: Meal,
+        unit: "burger",
+        wholesale: 11.00,
+        fair_price: 44.00,
+        default_price: 42.00,
+        description: "Two patties of something, a bun, and a clear view of the grill.",
+    ),
+    (
+        id: "slurp_bowl",
+        name: "Slurp Bowl",
+        kind: Meal,
+        unit: "bowl",
+        wholesale: 9.50,
+        fair_price: 38.00,
+        default_price: 36.00,
+        description: "Hand-pulled noodles in a broth that has simmered since the port opened.",
+    ),
+    (
+        id: "mystery_stew",
+        name: "Mystery Stew",
+        kind: Meal,
+        unit: "bowl",
+        wholesale: 7.00,
+        fair_price: 30.00,
+        default_price: 28.50,
+        description: "The menu says 'stew'. The cook says 'don't ask'.",
+    ),
+    (
+        id: "grease_platter",
+        name: "Full Grease Platter",
+        kind: Meal,
+        unit: "plate",
+        wholesale: 15.00,
+        fair_price: 58.00,
+        default_price: 55.00,
+        description: "Everything fried, including the plate.",
+    ),
+    // -- Retail: souvenirs, spare parts and novelty tat, for shoppers.
+    (
+        id: "snow_globe",
+        name: "Asteroid Snow Globe",
+        kind: Retail,
+        unit: "globe",
+        wholesale: 8.00,
+        fair_price: 48.00,
+        default_price: 45.50,
+        description: "Shake it and a tiny asteroid hits a tiny Trashport.",
+    ),
+    (
+        id: "port_tshirt",
+        name: "'I Refuelled at Trashport' Tee",
+        kind: Retail,
+        unit: "shirt",
+        wholesale: 9.00,
+        fair_price: 52.00,
+        default_price: 49.50,
+        description: "One size fits most species. Two holes fit most heads.",
+    ),
+    (
+        id: "rubber_duck",
+        name: "Zero-G Rubber Duck",
+        kind: Retail,
+        unit: "duck",
+        wholesale: 3.00,
+        fair_price: 22.00,
+        default_price: 21.00,
+        description: "Floats in any direction you like.",
+    ),
+    (
+        id: "wobbly_keyring",
+        name: "Wobbly Alien Keyring",
+        kind: Retail,
+        unit: "keyring",
+        wholesale: 2.50,
+        fair_price: 18.00,
+        default_price: 17.00,
+        description: "Its eyes follow you. Its legs follow your keys.",
+    ),
+    (
+        id: "spare_fuse",
+        name: "Spare Fuse (Probably)",
+        kind: Retail,
+        unit: "fuse",
+        wholesale: 6.00,
+        fair_price: 26.00,
+        default_price: 24.50,
+        description: "Fits most ships. Fits some ships. Fits a ship.",
+    ),
+    (
+        id: "hull_tape",
+        name: "Hull Tape",
+        kind: Retail,
+        unit: "roll",
+        wholesale: 5.00,
+        fair_price: 24.00,
+        default_price: 22.50,
+        description: "Rated for vacuum, hope and minor hull breaches.",
+    ),
+    (
+        id: "hyperdiesel",
+        name: "Hyperdiesel",
+        kind: Fuel,
+        unit: "litre",
+        wholesale: 0.95,
+        fair_price: 1.50,
+        default_price: 1.35,
+        description: "Smells awful, goes fast.",
+    ),
+]

@@ -1,0 +1,8 @@
+(
+    id: "planter",
+    category: "props",
+    bounds: (min: (-0.3978, 0.0, -0.4096), max: (0.3682, 1.4467, 0.3966)),
+    sockets: {},
+    animations: [],
+    triangles: 4026,
+)

@@ -1,0 +1,8 @@
+(
+    id: "display_rack",
+    category: "props",
+    bounds: (min: (-0.3051, 0.0, -0.3054), max: (0.315, 1.83, 0.3073)),
+    sockets: { "use": (translation: (0.0, 0.0, 0.8), yaw: 3.1416) },
+    animations: [],
+    triangles: 4494,
+)

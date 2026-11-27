@@ -8,4 +8,17 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+protocol.workspace = true
+content.workspace = true
+net.workspace = true
+clock.workspace = true
+grid.workspace = true
+build.workspace = true
+nav.workspace = true
+fields.workspace = true
+jobs.workspace = true
+economy.workspace = true
+rooms.workspace = true
 bevy.workspace = true
+bevy_replicon.workspace = true
+fastrand.workspace = true

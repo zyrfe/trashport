@@ -13,5 +13,10 @@ net.workspace = true
 grid.workspace = true
 camera.workspace = true
 view.workspace = true
+buildtools.workspace = true
+ui.workspace = true
+content.workspace = true
+server.workspace = true
+sim.workspace = true
 bevy = { workspace = true, features = ["3d", "ui", "jpeg"] }
 bevy_replicon.workspace = true

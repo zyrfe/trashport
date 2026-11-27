@@ -1,0 +1,8 @@
+(
+    id: "bar_stool",
+    category: "props",
+    bounds: (min: (-0.2117, 0.0, -0.215), max: (0.2117, 0.743, 0.215)),
+    sockets: { "seat_1": (translation: (0.0, 0.74, 0.0), yaw: 0.0) },
+    animations: [],
+    triangles: 808,
+)

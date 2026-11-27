@@ -5,13 +5,17 @@
 //! the client's replicated copy of the world, so green means the server will
 //! accept it (barring a race with another player).
 //!
-//! Controls: 1-5 pick a tool, Esc returns to Select, R rotates an object.
-//! Floor and wall tools drag with the left button; hold Ctrl, Alt or Cmd
-//! while releasing to remove instead. Right-click cancels a drag.
+//! Controls: 1-6 pick a tool, Esc returns to Select, R rotates an object.
+//! With the Select tool, a click selects the object, ship or peon under the
+//! cursor, or the room whose floor it is (see [`selection`]); Esc or a click
+//! on empty ground clears it. Floor and wall tools drag with the left
+//! button; hold Ctrl, Alt or Cmd while releasing to remove instead.
+//! Right-click puts down the current object or cancels a drag. The Rooms
+//! tool blocks out and designates rooms ([`room_tool`]).
 
 use bevy::prelude::*;
 use build::{BuildContext, BuildPlan, BuildRejection, ObjectIndex, Target};
-use camera::{CameraSystems, CursorOnPlane, PointerOverUi};
+use camera::{CameraSystems, CursorOnPlane, PointerOverUi, WorldRightClick};
 use content::ModelMetas;
 use grid::Grid;
 use protocol::build::{BuildCommand, FloorId, WallId, footprint_rect, origin_centered_on};
@@ -20,25 +24,57 @@ use protocol::coords::{
 };
 use protocol::defs::GameData;
 use protocol::site::Site;
+use std::collections::HashMap;
+
+use view::ModelParts;
 use view::mesh::{Faces, MeshBuilder};
+
+mod bulldoze;
+mod ghost;
+pub mod room_tool;
+pub mod selection;
+
+pub use room_tool::{RoomAction, RoomMode, RoomPreview, RoomTool, TileMark};
+pub use selection::Selection;
 
 pub struct BuildToolsPlugin;
 
 impl Plugin for BuildToolsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ActiveTool>()
+            .init_resource::<Selection>()
             .init_resource::<Gesture>()
             .init_resource::<Preview>()
-            .add_systems(Startup, spawn_ghost)
+            .init_resource::<GhostMaterials>()
+            .init_resource::<RoomTool>()
+            .init_resource::<RoomPreview>()
+            .init_resource::<room_tool::PendingRooms>()
+            .add_systems(
+                Startup,
+                (
+                    default_selections,
+                    spawn_ghost,
+                    spawn_ghost_model,
+                    ghost::spawn_room_ghost,
+                ),
+            )
             .add_systems(
                 Update,
                 (
-                    default_selections,
+                    room_tool::default_room_kind,
                     tool_hotkeys,
                     update_gesture,
+                    room_tool::update_room_gesture,
+                    room_tool::send_pending_rooms,
+                    selection::click_to_select,
+                    selection::drop_stale_selection,
                     validate_preview,
                     update_ghost,
+                    update_ghost_model,
+                    ghost::update_room_ghost,
+                    ghost::update_room_highlight,
                     draw_cursor_grid,
+                    selection::draw_selection,
                 )
                     .chain()
                     .after(CameraSystems)
@@ -59,15 +95,18 @@ pub enum Tool {
     Floor,
     Wall,
     Object,
+    /// Blocking out and designating rooms.
+    Rooms,
     Bulldoze,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 5] = [
+    pub const ALL: [Tool; 6] = [
         Tool::Select,
         Tool::Floor,
         Tool::Wall,
         Tool::Object,
+        Tool::Rooms,
         Tool::Bulldoze,
     ];
 
@@ -77,6 +116,7 @@ impl Tool {
             Tool::Floor => "Floor",
             Tool::Wall => "Wall",
             Tool::Object => "Objects",
+            Tool::Rooms => "Rooms",
             Tool::Bulldoze => "Bulldoze",
         }
     }
@@ -87,7 +127,20 @@ impl Tool {
             Tool::Floor => KeyCode::Digit2,
             Tool::Wall => KeyCode::Digit3,
             Tool::Object => KeyCode::Digit4,
-            Tool::Bulldoze => KeyCode::Digit5,
+            Tool::Rooms => KeyCode::Digit5,
+            Tool::Bulldoze => KeyCode::Digit6,
+        }
+    }
+
+    /// The number shown on the toolbar.
+    pub fn key_label(self) -> u8 {
+        match self {
+            Tool::Select => 1,
+            Tool::Floor => 2,
+            Tool::Wall => 3,
+            Tool::Object => 4,
+            Tool::Rooms => 5,
+            Tool::Bulldoze => 6,
         }
     }
 }
@@ -98,9 +151,15 @@ pub struct ActiveTool {
     pub tool: Tool,
     pub floor: FloorId,
     pub wall: WallId,
-    /// Object definition id for the object tool.
+    /// Held object definition, or `None` when browsing the Objects palette.
     pub object: Option<String>,
     pub rotation: Rotation,
+}
+
+impl ActiveTool {
+    fn can_inspect(&self) -> bool {
+        self.tool == Tool::Select || (self.tool == Tool::Object && self.object.is_none())
+    }
 }
 
 /// A drag in progress.
@@ -114,6 +173,12 @@ pub enum Gesture {
     Edges {
         start: Vertex,
     },
+    /// The tile or wall edge where demolition began.
+    Bulldoze(Target),
+    /// A room tool drag.
+    Room {
+        start: TilePos,
+    },
 }
 
 /// The command the current gesture would send, and how validation judged it.
@@ -121,6 +186,36 @@ pub enum Gesture {
 pub struct Preview {
     pub command: Option<BuildCommand>,
     pub result: Option<Result<BuildPlan, BuildRejection>>,
+    /// For an object: the room it would stand in, and whether it counts.
+    pub room: Option<ObjectRoom>,
+}
+
+/// Which room an object being placed would land in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ObjectRoom {
+    pub room: rooms::RoomId,
+    /// Its whole footprint is inside, so it counts for the room.
+    pub inside: bool,
+}
+
+/// The room an object's footprint lands in: the one with most of its tiles.
+pub fn object_room(map: &rooms::RoomMap, rect: TileRect) -> Option<ObjectRoom> {
+    let mut best: Option<(rooms::RoomId, usize)> = None;
+    let mut counts: HashMap<rooms::RoomId, usize> = HashMap::new();
+    for tile in rect.tiles() {
+        if let Some(id) = map.at(tile) {
+            *counts.entry(id).or_default() += 1;
+        }
+    }
+    for (id, n) in counts {
+        if best.is_none_or(|(b, bn)| n > bn || (n == bn && id < b)) {
+            best = Some((id, n));
+        }
+    }
+    best.map(|(room, n)| ObjectRoom {
+        room,
+        inside: n == rect.area(),
+    })
 }
 
 fn default_selections(data: Res<GameData>, mut active: ResMut<ActiveTool>) {
@@ -137,14 +232,22 @@ fn default_selections(data: Res<GameData>, mut active: ResMut<ActiveTool>) {
 
 fn tool_hotkeys(
     keys: Res<ButtonInput<KeyCode>>,
+    captured: Option<Res<camera::KeyboardCaptured>>,
     mut active: ResMut<ActiveTool>,
     mut gesture: ResMut<Gesture>,
+    mut selection: ResMut<Selection>,
 ) {
+    if captured.is_some_and(|c| c.0) {
+        return;
+    }
     for tool in Tool::ALL {
         if keys.just_pressed(tool.hotkey()) && active.tool != tool {
             active.tool = tool;
             *gesture = Gesture::Idle;
         }
+    }
+    if selection::escape_clears_selection(&keys, &gesture, &mut selection) {
+        return;
     }
     if keys.just_pressed(KeyCode::Escape) {
         if *gesture != Gesture::Idle {
@@ -153,12 +256,12 @@ fn tool_hotkeys(
             active.tool = Tool::Select;
         }
     }
-    if keys.just_pressed(KeyCode::KeyR) && active.tool == Tool::Object {
+    if keys.just_pressed(KeyCode::KeyR) && active.tool == Tool::Object && active.object.is_some() {
         active.rotation = active.rotation.next();
     }
 }
 
-fn removing(keys: &ButtonInput<KeyCode>) -> bool {
+pub(crate) fn removing(keys: &ButtonInput<KeyCode>) -> bool {
     keys.any_pressed([
         KeyCode::ControlLeft,
         KeyCode::ControlRight,
@@ -176,9 +279,10 @@ fn update_gesture(
     over_ui: Res<PointerOverUi>,
     buttons: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
-    active: Res<ActiveTool>,
+    mut right_clicks: MessageReader<WorldRightClick>,
+    mut active: ResMut<ActiveTool>,
     data: Res<GameData>,
-    objects: Res<ObjectIndex>,
+    bulldozer: bulldoze::BulldozeTargets,
     mut gesture: ResMut<Gesture>,
     mut preview: ResMut<Preview>,
     mut send: MessageWriter<BuildCommand>,
@@ -186,20 +290,17 @@ fn update_gesture(
     if buttons.just_pressed(MouseButton::Right) {
         *gesture = Gesture::Idle;
     }
+    if right_clicks.read().count() > 0 && active.tool == Tool::Object {
+        active.object = None;
+    }
     let level = cursor.level;
-    let Some(point) = cursor.point else {
-        preview.command = None;
-        return;
-    };
-    let tile = TilePos::from_world(point, level);
-    let vertex = Vertex::nearest(point, level);
     let pressed = buttons.just_pressed(MouseButton::Left) && !over_ui.0;
     let released = buttons.just_released(MouseButton::Left);
     let remove = removing(&keys);
 
-    let command = match active.tool {
-        Tool::Select => None,
-        Tool::Floor => {
+    let command = match (active.tool, cursor.point) {
+        (Tool::Floor, Some(point)) => {
+            let tile = TilePos::from_world(point, level);
             if pressed {
                 *gesture = Gesture::Tiles { start: tile };
             }
@@ -216,7 +317,8 @@ fn update_gesture(
                 }
             })
         }
-        Tool::Wall => {
+        (Tool::Wall, Some(point)) => {
+            let vertex = Vertex::nearest(point, level);
             if pressed {
                 *gesture = Gesture::Edges { start: vertex };
             }
@@ -235,7 +337,8 @@ fn update_gesture(
                 _ => None,
             }
         }
-        Tool::Object => active.object.as_ref().and_then(|id| {
+        (Tool::Object, Some(point)) => active.object.as_ref().and_then(|id| {
+            let tile = TilePos::from_world(point, level);
             let def = data.object(id)?;
             let size = def.footprint().rotated(active.rotation);
             Some(BuildCommand::PlaceObject {
@@ -244,28 +347,19 @@ fn update_gesture(
                 rotation: active.rotation,
             })
         }),
-        Tool::Bulldoze => {
-            if pressed {
-                *gesture = Gesture::Tiles { start: tile };
-            }
-            match *gesture {
-                Gesture::Tiles { start } if start.with_level(level) != tile => {
-                    Some(BuildCommand::RemoveFloor {
-                        rect: TileRect::from_corners(start.with_level(level), tile),
-                    })
-                }
-                _ if objects.top_at(tile).is_some() => Some(BuildCommand::RemoveObject { tile }),
-                _ => Some(BuildCommand::RemoveFloor {
-                    rect: TileRect::single(tile),
-                }),
-            }
-        }
+        (Tool::Bulldoze, _) if !over_ui.0 => bulldozer.command(
+            &cursor,
+            pressed && !buttons.pressed(MouseButton::Right),
+            &mut gesture,
+        ),
+        _ => None,
     };
 
     let completes = match active.tool {
-        Tool::Object => pressed,
-        Tool::Floor | Tool::Wall | Tool::Bulldoze => released && *gesture != Gesture::Idle,
-        Tool::Select => false,
+        Tool::Object => pressed && !buttons.pressed(MouseButton::Right),
+        Tool::Bulldoze => released && matches!(*gesture, Gesture::Bulldoze(_)),
+        Tool::Floor | Tool::Wall => released && *gesture != Gesture::Idle,
+        Tool::Select | Tool::Rooms => false,
     };
     if completes {
         if let Some(command) = &command {
@@ -283,14 +377,28 @@ fn validate_preview(
     site: Option<Res<Site>>,
     data: Res<GameData>,
     objects: Res<ObjectIndex>,
+    map: Res<rooms::RoomMap>,
     mut preview: ResMut<Preview>,
 ) {
     let Some(site) = site else {
         preview.result = None;
         return;
     };
-    if !preview.is_changed() && !grid.is_changed() && !objects.is_changed() {
+    if !preview.is_changed() && !grid.is_changed() && !objects.is_changed() && !map.is_changed() {
         return;
+    }
+    let room = match &preview.command {
+        Some(BuildCommand::PlaceObject {
+            def,
+            origin,
+            rotation,
+        }) => data.object(def).and_then(|def| {
+            object_room(&map, footprint_rect(*origin, def.footprint().rotated(*rotation)))
+        }),
+        _ => None,
+    };
+    if preview.room != room {
+        preview.room = room;
     }
     let ctx = BuildContext {
         grid: &grid,
@@ -302,7 +410,11 @@ fn validate_preview(
         .command
         .as_ref()
         .map(|command| build::plan(&ctx, command, None));
-    preview.bypass_change_detection().result = result;
+    // Mark it changed only when the verdict changes, so the ghost redraws
+    // when the world changes under a cursor that stays put.
+    if preview.result != result {
+        preview.result = result;
+    }
 }
 
 #[derive(Component)]
@@ -333,16 +445,36 @@ fn update_ghost(
     data: Res<GameData>,
     metas: Res<ModelMetas>,
     objects: Res<ObjectIndex>,
+    walls: Res<view::WallDisplay>,
+    parts: Res<ModelParts>,
     mut meshes: ResMut<Assets<Mesh>>,
     ghost: Single<(Entity, &mut Visibility), With<Ghost>>,
+    mut seen_generation: Local<u32>,
 ) {
-    if !preview.is_changed() {
+    if !preview.is_changed() && !walls.is_changed() && *seen_generation == parts.generation {
         return;
     }
+    *seen_generation = parts.generation;
     let (entity, mut visibility) = ghost.into_inner();
     let mut mesh = MeshBuilder::default();
     if let (Some(command), Some(result)) = (&preview.command, &preview.result) {
-        build_ghost(&mut mesh, command, result, &data, &metas, &objects);
+        let model_shown = match command {
+            BuildCommand::PlaceObject { def, .. } => data
+                .object(def)
+                .and_then(|def| parts.get(&def.model_path()))
+                .is_some_and(|parts| !parts.is_empty()),
+            _ => false,
+        };
+        build_ghost(
+            &mut mesh,
+            command,
+            result,
+            &data,
+            &metas,
+            &objects,
+            model_shown,
+            walls.height(),
+        );
     }
     if mesh.is_empty() {
         *visibility = Visibility::Hidden;
@@ -354,6 +486,96 @@ fn update_ghost(
         .insert(Mesh3d(meshes.add(mesh.build())));
 }
 
+/// The object being placed, drawn with its real model in a see-through tint.
+#[derive(Component)]
+struct GhostModel {
+    /// The model path and validity currently shown.
+    shown: Option<(String, bool)>,
+}
+
+/// See-through copies of model materials, tinted for valid or invalid.
+#[derive(Resource, Default)]
+struct GhostMaterials(HashMap<(AssetId<StandardMaterial>, bool), Handle<StandardMaterial>>);
+
+fn spawn_ghost_model(mut commands: Commands) {
+    commands.spawn((
+        GhostModel { shown: None },
+        Transform::IDENTITY,
+        Visibility::Hidden,
+    ));
+}
+
+/// Shows the object under the cursor as its own model, tinted green when it
+/// can be placed and red when it cannot.
+fn update_ghost_model(
+    mut commands: Commands,
+    preview: Res<Preview>,
+    data: Res<GameData>,
+    asset_server: Res<AssetServer>,
+    mut parts: ResMut<ModelParts>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut tinted: ResMut<GhostMaterials>,
+    ghost: Single<(Entity, &mut GhostModel, &mut Transform, &mut Visibility)>,
+) {
+    let (entity, mut ghost, mut transform, mut visibility) = ghost.into_inner();
+    let wanted = match (&preview.command, &preview.result) {
+        (
+            Some(BuildCommand::PlaceObject {
+                def,
+                origin,
+                rotation,
+            }),
+            Some(result),
+        ) => data.object(def).and_then(|def| {
+            let path = def.model_path();
+            let model = parts.get_or_load(&asset_server, &path)?;
+            let size = def.footprint().rotated(*rotation);
+            let at = protocol::build::footprint_center(*origin, size) + Vec3::Y * 0.02;
+            Some((path, result.is_ok(), model, at, rotation.yaw()))
+        }),
+        _ => None,
+    };
+    let Some((path, valid, model, at, yaw)) = wanted else {
+        visibility.set_if_neq(Visibility::Hidden);
+        return;
+    };
+    let next = Transform::from_translation(at).with_rotation(Quat::from_rotation_y(yaw));
+    transform.set_if_neq(next);
+    visibility.set_if_neq(Visibility::Visible);
+    let key = Some((path, valid));
+    if ghost.shown == key {
+        return;
+    }
+    ghost.shown = key;
+    commands.entity(entity).despawn_related::<Children>();
+    let tint = if valid {
+        Color::srgb(0.35, 1.0, 0.45)
+    } else {
+        Color::srgb(1.0, 0.25, 0.2)
+    };
+    for part in model.iter() {
+        let material = tinted
+            .0
+            .entry((part.material.id(), valid))
+            .or_insert_with(|| {
+                let mut copy = materials.get(&part.material).cloned().unwrap_or_default();
+                let base = copy.base_color.to_linear().mix(&tint.to_linear(), 0.55);
+                copy.base_color = Color::from(base).with_alpha(0.62);
+                copy.emissive = tint.to_linear() * 0.35;
+                copy.alpha_mode = AlphaMode::Blend;
+                materials.add(copy)
+            })
+            .clone();
+        commands.spawn((
+            Mesh3d(part.mesh.clone()),
+            MeshMaterial3d(material),
+            part.transform,
+            ChildOf(entity),
+            bevy::light::NotShadowCaster,
+        ));
+    }
+}
+
 fn build_ghost(
     mesh: &mut MeshBuilder,
     command: &BuildCommand,
@@ -361,6 +583,8 @@ fn build_ghost(
     data: &GameData,
     metas: &ModelMetas,
     objects: &ObjectIndex,
+    model_shown: bool,
+    wall_height: f32,
 ) {
     let ok = |target: Target| match result {
         Ok(plan) => !plan.is_skipped(target),
@@ -398,7 +622,7 @@ fn build_ghost(
                 };
                 let (a, b) = (edge.start().world(), edge.end().world());
                 let min = a.min(b) - Vec3::new(half, 0.0, half);
-                let max = a.max(b) + Vec3::new(half, 3.05, half);
+                let max = a.max(b) + Vec3::new(half, wall_height + 0.05, half);
                 mesh.cuboid(min, max, color, Faces::NO_BOTTOM);
             }
         }
@@ -412,7 +636,12 @@ fn build_ghost(
             let rect = footprint_rect(*origin, size);
             let color = if result.is_ok() { VALID } else { INVALID };
             let y = level_floor_y(origin.level);
-            let height = view::placeholder_height(def, metas).max(0.1) + 0.05;
+            // With the real model drawn as the ghost, only mark the footprint.
+            let height = if model_shown {
+                0.06
+            } else {
+                view::placeholder_height(def, metas).max(0.1) + 0.05
+            };
             mesh.cuboid(
                 Vec3::new(rect.min_x as f32 + 0.03, y + 0.01, rect.min_z as f32 + 0.03),
                 Vec3::new(
@@ -470,7 +699,7 @@ fn draw_cursor_grid(
     over_ui: Res<PointerOverUi>,
     mut gizmos: Gizmos,
 ) {
-    if active.tool == Tool::Select || over_ui.0 {
+    if active.can_inspect() || over_ui.0 {
         return;
     }
     let Some(point) = cursor.point else { return };

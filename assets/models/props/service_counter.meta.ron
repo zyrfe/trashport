@@ -1,0 +1,11 @@
+(
+    id: "service_counter",
+    category: "props",
+    bounds: (min: (-0.995, 0.0, -0.38), max: (0.98, 1.37, 0.5)),
+    sockets: {
+        "staff": (translation: (0.0, 0.0, -0.8), yaw: 0.0),
+        "use": (translation: (0.0, 0.0, 0.8), yaw: 3.1416),
+    },
+    animations: [],
+    triangles: 4818,
+)

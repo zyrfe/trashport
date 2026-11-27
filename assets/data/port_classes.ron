@@ -1,0 +1,161 @@
+// The port's classes, from a new game's one-pump gas station up to a
+// full-service spaceport, and the appeal of installed objects. Loaded by
+// server and client at startup. Rules: crates/profile.
+//
+// classes: in order. A new game starts in the first. A port is promoted one
+// class at a time, when every objective of the next class holds at once,
+// and is never demoted.
+//
+//   id:          stable id, used by research.ron `class` and save files
+//   name:        display name
+//   description: one line of flavour
+//   objectives:  what it takes to reach the class from the one below. The
+//                first class's are ignored. Each is one of:
+//                  ShipsServed(n)      ships that left with all the fuel they wanted
+//                  Reputation(x)       reputation at least x, 0 to 100
+//                  Appeal(x)           appeal at least x
+//                  LandingPads(n)      landing pads built
+//                  Staff(n)            staff on the payroll
+//                  CashEarned(credits) sales plus landing fees since the game began
+//                  Installed(object: "id", count: n)
+//                  Research("project_id")
+//                  ResearchCount(n)    research projects completed
+//                  WorkingRooms(kind: "room_type", count: n)
+//                                      rooms of a type (rooms.ron) meeting
+//                                      their whole checklist
+//   rewards:     granted once, on promotion. The first class's apply from
+//                the start.
+//                  grant:              credits paid into the wallet
+//                  traffic_tier:       which ship classes come (ships crate)
+//                  traffic_multiplier: how often ships come, before appeal
+//                                      and reputation
+//                  unlock_objects:     objects that need this class, unless
+//                                      a research project unlocks them first
+//                  unlock_rooms:       room types (rooms.ron) that need this
+//                                      class, likewise. Rooms are what the
+//                                      classes mostly open
+//                Research projects whose `class` is this class also open up.
+//
+// appeal: what one installed object adds to appeal, by object id. Objects
+// not listed add none. Each further object of the same kind adds
+// `appeal_falloff` times what the one before it added.
+(
+    classes: [
+        (
+            id: "gas_station",
+            name: "Gas Station",
+            description: "One pump, one fridge, one very patient attendant.",
+            rewards: (
+                traffic_tier: 1,
+                traffic_multiplier: 1.0,
+            ),
+        ),
+        (
+            id: "truck_stop",
+            name: "Truck Stop",
+            description: "Hot fizz, cold noodles and a car park visible from orbit.",
+            objectives: [
+                ShipsServed(6),
+                Reputation(35.0),
+                CashEarned(2500),
+            ],
+            rewards: (
+                grant: 1500,
+                traffic_tier: 2,
+                traffic_multiplier: 1.15,
+                unlock_objects: ["stairs", "grill_unit", "noodle_counter"],
+                unlock_rooms: ["diner", "lounge", "restroom"],
+            ),
+        ),
+        (
+            id: "waystation",
+            name: "Waystation",
+            description: "Somewhere to stop on the way to somewhere better.",
+            objectives: [
+                ShipsServed(30),
+                Reputation(50.0),
+                LandingPads(2),
+                Appeal(10.0),
+                ResearchCount(3),
+                CashEarned(15000),
+                WorkingRooms(kind: "lounge", count: 1),
+            ],
+            rewards: (
+                grant: 4000,
+                traffic_tier: 3,
+                traffic_multiplier: 1.3,
+                unlock_objects: ["shop_shelf", "display_rack"],
+                unlock_rooms: ["shop", "workshop"],
+            ),
+        ),
+        (
+            id: "regional_port",
+            name: "Regional Port",
+            description: "It has a timetable. Occasionally it follows it.",
+            objectives: [
+                ShipsServed(120),
+                Reputation(62.0),
+                LandingPads(3),
+                Staff(3),
+                Appeal(18.0),
+                ResearchCount(8),
+                CashEarned(60000),
+                WorkingRooms(kind: "diner", count: 1),
+                WorkingRooms(kind: "shop", count: 1),
+                WorkingRooms(kind: "restroom", count: 1),
+            ],
+            rewards: (
+                grant: 10000,
+                traffic_tier: 4,
+                traffic_multiplier: 1.5,
+            ),
+        ),
+        (
+            id: "spaceport",
+            name: "Full-Service Spaceport",
+            description: "Gates, lounges, a customs queue and a gift shop selling tiny models of itself.",
+            objectives: [
+                ShipsServed(400),
+                Reputation(75.0),
+                LandingPads(4),
+                Staff(8),
+                Appeal(30.0),
+                ResearchCount(16),
+                CashEarned(250000),
+                WorkingRooms(kind: "diner", count: 2),
+                WorkingRooms(kind: "shop", count: 2),
+                WorkingRooms(kind: "lounge", count: 2),
+                WorkingRooms(kind: "restroom", count: 2),
+            ],
+            rewards: (
+                grant: 25000,
+                traffic_tier: 5,
+                traffic_multiplier: 1.8,
+            ),
+        ),
+    ],
+    appeal: {
+        "landing_pad": 3.0,
+        "neon_sign": 6.0,
+        "pad_light": 1.0,
+        "bench": 1.5,
+        "trash_bin": 0.3,
+        // What a promenade offers: signs to see from orbit, somewhere to
+        // eat and sit, things to buy. Each kind falls off as it repeats.
+        "sign_food": 3.0,
+        "sign_shop": 3.0,
+        "sign_restroom": 2.0,
+        "planter": 1.5,
+        "jukebox": 2.0,
+        "arcade_cabinet": 2.0,
+        "sofa": 1.0,
+        "table_set": 1.0,
+        "service_counter": 1.5,
+        "grill_unit": 1.5,
+        "noodle_counter": 2.5,
+        "shop_shelf": 1.0,
+        "display_rack": 1.0,
+        "toilet_stall": 1.0,
+    },
+    appeal_falloff: 0.6,
+)

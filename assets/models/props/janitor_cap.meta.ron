@@ -1,0 +1,8 @@
+(
+    id: "janitor_cap",
+    category: "props",
+    bounds: (min: (-0.1997, 0.0, -0.1838), max: (0.1997, 0.1468, 0.3135)),
+    sockets: {},
+    animations: [],
+    triangles: 1224,
+)

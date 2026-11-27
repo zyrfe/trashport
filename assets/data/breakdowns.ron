@@ -1,0 +1,107 @@
+// What objects say when they break down, and which objects wear. Loaded by
+// server and client at startup. Each breakdown picks one reason from the
+// object's own list, or from `fallback` if it has none. The inspector shows
+// the object's name and then the reason: "Drink Cabinet is dispensing only
+// foam".
+//
+// Anything that sells (has stocks) or pumps fuel wears with use and age and
+// can break. So does every object with a list of its own here, even one
+// that sells nothing: give a machine with moving parts or heat (a toilet, a
+// jukebox) some reasons and it wears each time someone uses it.
+//
+// fallback:  reasons for any object without its own list
+// objects:   reasons by object id in objects.ron
+(
+    fallback: [
+        "has made a noise like a sad goose and stopped",
+        "is smoking gently",
+        "has unionised",
+        "is displaying an error code in an unknown alphabet",
+        "has gone limp",
+    ],
+    objects: {
+        "drink_cabinet": [
+            "is dispensing only foam",
+            "is humming the anthem of a dead empire",
+            "has frozen every can into one big can",
+            "returns change in loose screws",
+            "is leaking something fizzy and warm",
+            "will only serve brine shakes, and is out of brine",
+        ],
+        "food_cabinet": [
+            "has started cooking the noodles. Inside the packets",
+            "is growing something on the inside of the glass",
+            "has jammed a grub roll in the dispenser, sideways",
+            "keeps whispering the price of crater chips",
+            "has achieved a temperature best described as 'sweaty'",
+            "is refusing to open for anyone with tentacles",
+        ],
+        "fuel_pump": [
+            "is pumping fuel mostly onto the floor",
+            "has a hose that is now just a fountain",
+            "only accepts payment in exact change from 1987",
+            "is making a burbling sound that cannot be good",
+            "has fused its nozzle to the last ship that used it",
+        ],
+        "fuel_tank": [
+            "has developed a slow, confident leak",
+            "is bulging in a way tanks should not bulge",
+            "has a gauge spinning freely like a fairground ride",
+            "is gurgling ominously at passers-by",
+        ],
+        "grill_unit": [
+            "is on fire, but only a little",
+            "has welded a burger to itself",
+            "is cooking everything to the same shade of black",
+            "has started a grease fire it describes as ambience",
+            "is giving off smoke in the shape of a skull",
+        ],
+        "noodle_counter": [
+            "has tied its own noodles into a knot",
+            "is boiling the broth into a fine mist",
+            "is serving bowls that are mostly steam",
+            "has a ladle stuck in the pot, and the pot is winning",
+            "has slurped its own noodles",
+        ],
+        "toilet_stall": [
+            "is flushing upwards",
+            "has a door that only locks from the outside",
+            "is making a noise like a whale in distress",
+            "has been declared a habitat by something living in it",
+            "keeps flushing on its own, with feeling",
+        ],
+        "sink_unit": [
+            "only runs scalding or frozen, never both",
+            "is draining in the wrong direction",
+            "has a tap that sprays sideways at waist height",
+            "is gurgling a little tune",
+            "has swallowed a bar of soap whole",
+        ],
+        "arcade_cabinet": [
+            "is stuck on the high-score screen, mocking everyone",
+            "has eaten a coin and is demanding seconds",
+            "is playing itself, and losing",
+            "has a joystick that only goes left",
+            "is running a game nobody remembers installing",
+        ],
+        "jukebox": [
+            "is stuck on the same song, and it is not a good one",
+            "plays everything at half speed",
+            "has started taking requests from the walls",
+            "is skipping like a scratched record, because it is one",
+            "will only play the hold music from the fuel company",
+        ],
+        "shop_shelf": [
+            "has collapsed under the weight of snow globes",
+            "is leaning at an angle that worries the ducks",
+            "folds itself up whenever anyone reaches for it",
+            "has been taken over by a rubber duck uprising",
+        ],
+        "display_rack": [
+            "is spinning on its own, menacingly",
+            "has jammed with every keyring facing the wall",
+            "has shed its hooks all over the floor",
+            "squeaks loudly enough to scare off customers",
+        ],
+    },
+)

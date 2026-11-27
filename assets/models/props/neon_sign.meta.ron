@@ -1,0 +1,8 @@
+(
+    id: "neon_sign",
+    category: "props",
+    bounds: (min: (-0.4877, 0.0, -0.25), max: (0.4122, 3.9879, 0.2553)),
+    sockets: {},
+    animations: [],
+    triangles: 3324,
+)

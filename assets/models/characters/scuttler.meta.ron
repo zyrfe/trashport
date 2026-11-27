@@ -1,0 +1,8 @@
+(
+    id: "scuttler",
+    category: "characters",
+    bounds: (min: (-0.2353, 0.0, -0.162), max: (0.2353, 0.295, 0.2322)),
+    sockets: {},
+    animations: ["Idle", "Walk"],
+    triangles: 2216,
+)

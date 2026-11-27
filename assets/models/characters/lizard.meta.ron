@@ -3,6 +3,6 @@
     category: "characters",
     bounds: (min: (-0.3602, 0.0, -0.432), max: (0.3797, 1.819, 0.4309)),
     sockets: {},
-    animations: ["Idle", "Walk"],
+    animations: ["Eat", "Idle", "Sit", "Walk", "Work"],
     triangles: 6436,
 )

@@ -1,0 +1,80 @@
+// Species of everything that walks. One entry per character model. Loaded by
+// server and client at startup.
+//
+// id:         stable id, used in the Peon component and save files
+// name:       display name
+// model:      model id under assets/models/characters/
+// walk_speed: metres per second
+// thirst:     how thirsty a typical member arrives, 0 to 100. Individuals
+//             vary around it; above the threshold in
+//             crates/peons/src/tuning.rs they go looking for a drink
+// hunger:     the same for food
+// growth:     how fast each need grows while ashore, in points per game hour
+//             (150 ticks), as (thirst, hunger, toilet, rest, fun, shopping).
+//             Optional; missing needs use 6, 5, 7, 4, 5, 4. Passengers on a
+//             layover grow at these rates; crew on a quick stop at a quarter
+//             of them, and a tenth for rest, fun and shopping (see
+//             crates/peons/src/tuning.rs)
+// names:      given names to draw from
+[
+    (
+        id: "axolotl",
+        name: "Axolotl",
+        model: "axolotl",
+        walk_speed: 1.3,
+        thirst: 85,
+        hunger: 70,
+        growth: (thirst: 9.0, hunger: 4.0, toilet: 8.0, rest: 3.0, fun: 6.0, shopping: 4.0),
+        names: ["Lotl", "Gilly", "Pinky", "Frond", "Mipsy", "Wobbe"],
+    ),
+    (
+        id: "toad",
+        name: "Toad",
+        model: "toad",
+        walk_speed: 1.0,
+        thirst: 70,
+        hunger: 85,
+        growth: (thirst: 5.0, hunger: 7.0, toilet: 6.0, rest: 6.0, fun: 3.0, shopping: 3.0),
+        names: ["Grumbo", "Wart", "Plonk", "Bulbo", "Croaksworth", "Mudge"],
+    ),
+    (
+        id: "bruiser",
+        name: "Bruiser",
+        model: "bruiser",
+        walk_speed: 1.2,
+        thirst: 75,
+        hunger: 90,
+        growth: (thirst: 6.0, hunger: 8.0, toilet: 7.0, rest: 4.0, fun: 5.0, shopping: 2.0),
+        names: ["Knuckles", "Tank", "Big Doris", "Slab", "Hambone", "Thud"],
+    ),
+    (
+        id: "octopod",
+        name: "Octopod",
+        model: "octopod",
+        walk_speed: 1.1,
+        thirst: 90,
+        hunger: 70,
+        growth: (thirst: 10.0, hunger: 4.0, toilet: 5.0, rest: 3.0, fun: 6.0, shopping: 6.0),
+        names: ["Inky", "Squelch", "Octavia", "Bloop", "Tentacleese", "Splort"],
+    ),
+    (
+        id: "lizard",
+        name: "Lizard",
+        model: "lizard",
+        walk_speed: 1.6,
+        thirst: 70,
+        hunger: 80,
+        growth: (thirst: 4.0, hunger: 5.0, toilet: 6.0, rest: 6.0, fun: 7.0, shopping: 4.0),
+        names: ["Zizz", "Scaly Pete", "Rex", "Flick", "Sssandra", "Basker"],
+    ),
+    (
+        id: "shaggy",
+        name: "Shaggy",
+        model: "shaggy",
+        walk_speed: 1.15,
+        thirst: 80,
+        hunger: 80,
+        growth: (thirst: 6.0, hunger: 6.0, toilet: 9.0, rest: 5.0, fun: 4.0, shopping: 7.0),
+        names: ["Fuzz", "Mopsy", "Tangle", "Dredd", "Floof", "Burr"],
+    ),
+]

@@ -16,11 +16,20 @@ pub use build;
 pub use clock;
 pub use content;
 pub use economy;
+pub use fields;
 pub use grid;
+pub use grime;
+pub use jobs;
+pub use nav;
 pub use net;
 pub use peons;
+pub use pests;
+pub use profile;
+pub use research;
+pub use rooms;
 pub use protocol;
 pub use ships;
+pub use wear;
 
 /// The headless area plugins, in registration order. `ContentPlugin` comes
 /// first because others read [`protocol::defs::GameData`] while building, and
@@ -35,8 +44,17 @@ impl PluginGroup for SimPlugins {
             .add(clock::ClockPlugin)
             .add(grid::GridPlugin::default())
             .add(build::BuildPlugin)
+            .add(rooms::RoomsPlugin)
+            .add(nav::NavPlugin)
+            .add(fields::FieldsPlugin)
+            .add(jobs::JobsPlugin)
             .add(peons::PeonsPlugin)
             .add(ships::ShipsPlugin)
             .add(economy::EconomyPlugin)
+            .add(grime::GrimePlugin)
+            .add(wear::WearPlugin)
+            .add(pests::PestsPlugin)
+            .add(profile::ProfilePlugin)
+            .add(research::ResearchPlugin)
     }
 }

@@ -1,0 +1,8 @@
+(
+    id: "staff_locker",
+    category: "props",
+    bounds: (min: (-0.394, -0.0013, -0.25), max: (0.4348, 1.9594, 0.4818)),
+    sockets: { "use": (translation: (0.0, 0.0, 0.8), yaw: 3.1416) },
+    animations: [],
+    triangles: 2848,
+)

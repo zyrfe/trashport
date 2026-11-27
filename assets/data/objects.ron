@@ -9,37 +9,67 @@
 //                  placeholder box if it is missing.
 // footprint:       (w, d) in tiles; w along X, d along Z, front facing +Z
 // blocks_movement: whether agents walk around it (default true)
-// cost:            build cost in credits
+// cost:            build cost in credits. Bulldozing refunds half
 // layer:           standard (default) or ground. Objects only collide with
 //                  objects on the same layer, so lights can stand on a pad.
+// kind:            what the simulation uses it for (default plain):
+//                  landing_pad  ships land on it; needs ship, ramp and fuel
+//                               sockets in its model
+//                  fuel_pump    fuels a ship on a pad whose fuel socket is
+//                               close enough (crates/ships/src/tuning.rs)
+//                  seat         peons rest near it
+// stocks:          goods it sells, as (good, capacity). Customers buy at its
+//                  `use` socket. A fuel stock is a tank that pumps draw from.
+//                  New stock arrives empty and orders itself a delivery.
+// tags:            what it counts as in a room (default none), such as
+//                  counter, cooker, shelf, table, seat, toilet, sink, cabinet,
+//                  locker, workbench, decor, sign, bin. Room types in
+//                  rooms.ron require and reward objects by tag. A model's
+//                  `<tag>_N` sockets (seat_1, seat_2) count as that many places.
 [
     (
         id: "drink_cabinet",
         name: "Drink Cabinet",
         category: props,
         footprint: (1, 1),
-        cost: 450,
+        cost: 350,
+        tags: ["cabinet"],
+        stocks: [
+            (good: "sludge_fizz", capacity: 12),
+            (good: "nebula_nectar", capacity: 12),
+            (good: "brine_shake", capacity: 12),
+        ],
     ),
     (
         id: "food_cabinet",
         name: "Food Cabinet",
         category: props,
         footprint: (2, 1),
-        cost: 700,
+        cost: 500,
+        tags: ["cabinet"],
+        stocks: [
+            (good: "grub_roll", capacity: 10),
+            (good: "void_noodles", capacity: 10),
+            (good: "crater_chips", capacity: 10),
+        ],
     ),
     (
         id: "fuel_pump",
         name: "Fuel Pump",
         category: props,
         footprint: (1, 1),
-        cost: 900,
+        cost: 600,
+        kind: fuel_pump,
     ),
     (
         id: "fuel_tank",
         name: "Fuel Tank",
         category: props,
         footprint: (3, 2),
-        cost: 2500,
+        cost: 1500,
+        stocks: [
+            (good: "hyperdiesel", capacity: 1500),
+        ],
     ),
     (
         id: "trash_bin",
@@ -47,6 +77,8 @@
         category: props,
         footprint: (1, 1),
         cost: 60,
+        kind: bin,
+        tags: ["bin"],
     ),
     (
         id: "pad_light",
@@ -61,6 +93,8 @@
         category: props,
         footprint: (2, 1),
         cost: 150,
+        kind: seat,
+        tags: ["seat"],
     ),
     (
         id: "landing_pad",
@@ -68,7 +102,210 @@
         category: structures,
         footprint: (12, 12),
         blocks_movement: false,
-        cost: 8000,
+        cost: 4000,
         layer: ground,
+        kind: landing_pad,
+    ),
+    (
+        id: "stairs",
+        name: "Stairs",
+        category: structures,
+        footprint: (1, 4),
+        cost: 400,
+        kind: stairs,
+    ),
+    (
+        // Two columns side by side, each climbed on its own.
+        id: "stairs_wide",
+        name: "Wide Stairs",
+        category: structures,
+        footprint: (2, 4),
+        cost: 700,
+        kind: stairs,
+    ),
+    (
+        id: "pest_trap",
+        name: "Pest Trap",
+        category: props,
+        footprint: (1, 1),
+        blocks_movement: false,
+        cost: 80,
+        kind: pest_trap,
+    ),
+    (
+        id: "staff_locker",
+        name: "Staff Locker",
+        category: props,
+        footprint: (1, 1),
+        cost: 200,
+        kind: staff_locker,
+        tags: ["locker"],
+    ),
+    (
+        id: "research_bench",
+        name: "Tinkering Bench",
+        category: props,
+        footprint: (2, 1),
+        cost: 1200,
+        kind: research_bench,
+        tags: ["workbench"],
+    ),
+    (
+        id: "neon_sign",
+        name: "Neon Sign",
+        category: props,
+        footprint: (1, 1),
+        cost: 800,
+        tags: ["sign", "decor"],
+    ),
+    // Room furniture. Tags only for now: what customers and staff do with
+    // them comes with room behaviour.
+    (
+        id: "toilet_stall",
+        name: "Toilet Stall",
+        category: props,
+        footprint: (1, 1),
+        cost: 300,
+        tags: ["toilet"],
+    ),
+    (
+        id: "sink_unit",
+        name: "Sink",
+        category: props,
+        footprint: (1, 1),
+        cost: 150,
+        tags: ["sink"],
+    ),
+    (
+        id: "table_set",
+        name: "Table and Chairs",
+        category: props,
+        footprint: (2, 2),
+        cost: 260,
+        tags: ["table", "seat"],
+    ),
+    (
+        id: "service_counter",
+        name: "Service Counter",
+        category: props,
+        footprint: (2, 1),
+        cost: 320,
+        tags: ["counter"],
+    ),
+    (
+        id: "grill_unit",
+        name: "Grill",
+        category: props,
+        footprint: (2, 1),
+        cost: 700,
+        tags: ["cooker"],
+        // A busy lunch's worth: a bus load can eat through a fridge-full.
+        stocks: [
+            (good: "crater_burger", capacity: 24),
+            (good: "grease_platter", capacity: 16),
+            (good: "mystery_stew", capacity: 20),
+        ],
+    ),
+    (
+        id: "noodle_counter",
+        name: "Noodle Counter",
+        category: props,
+        footprint: (2, 1),
+        cost: 650,
+        tags: ["counter", "cooker"],
+        stocks: [
+            (good: "slurp_bowl", capacity: 24),
+            (good: "mystery_stew", capacity: 16),
+        ],
+    ),
+    (
+        id: "shop_shelf",
+        name: "Shop Shelf",
+        category: props,
+        footprint: (2, 1),
+        cost: 220,
+        tags: ["shelf"],
+        stocks: [
+            (good: "snow_globe", capacity: 8),
+            (good: "port_tshirt", capacity: 8),
+            (good: "rubber_duck", capacity: 12),
+        ],
+    ),
+    (
+        id: "display_rack",
+        name: "Display Rack",
+        category: props,
+        footprint: (1, 1),
+        cost: 140,
+        tags: ["shelf"],
+        stocks: [
+            (good: "wobbly_keyring", capacity: 12),
+            (good: "spare_fuse", capacity: 10),
+            (good: "hull_tape", capacity: 8),
+        ],
+    ),
+    (
+        id: "sofa",
+        name: "Sofa",
+        category: props,
+        footprint: (2, 1),
+        cost: 280,
+        tags: ["seat"],
+    ),
+    (
+        id: "bar_stool",
+        name: "Bar Stool",
+        category: props,
+        footprint: (1, 1),
+        cost: 60,
+        tags: ["seat"],
+    ),
+    (
+        id: "arcade_cabinet",
+        name: "Arcade Cabinet",
+        category: props,
+        footprint: (1, 1),
+        cost: 450,
+        tags: ["fun"],
+    ),
+    (
+        id: "jukebox",
+        name: "Jukebox",
+        category: props,
+        footprint: (1, 1),
+        cost: 380,
+        tags: ["fun"],
+    ),
+    (
+        id: "planter",
+        name: "Planter",
+        category: props,
+        footprint: (1, 1),
+        cost: 90,
+        tags: ["decor"],
+    ),
+    (
+        id: "sign_food",
+        name: "Food Sign",
+        category: props,
+        footprint: (1, 1),
+        cost: 100,
+        tags: ["sign"],
+    ),
+    (
+        id: "sign_shop",
+        name: "Shop Sign",
+        category: props,
+        footprint: (1, 1),
+        cost: 100,
+        tags: ["sign"],
+    ),
+    (
+        id: "sign_restroom",
+        name: "Restroom Sign",
+        category: props,
+        footprint: (1, 1),
+        cost: 100,
+        tags: ["sign"],
     ),
 ]

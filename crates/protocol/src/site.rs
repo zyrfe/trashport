@@ -37,6 +37,11 @@ impl Site {
         self.levels.saturating_sub(1)
     }
 
+    /// Whether the site has this level.
+    pub fn has_level(&self, level: Level) -> bool {
+        level < self.levels
+    }
+
     pub fn contains(&self, tile: TilePos) -> bool {
         tile.level < self.levels
             && (0..self.size_x).contains(&tile.x)

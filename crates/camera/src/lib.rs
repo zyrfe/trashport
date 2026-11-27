@@ -7,12 +7,16 @@
 //!
 //! Entities drawn on a level carry [`LevelMember`]; levels above the
 //! selected one are hidden.
+//!
+//! A client joining a game in progress starts framed on what has been built
+//! ([`Framing`]), not on the site's empty default.
 
 use std::f32::consts::{FRAC_PI_4, PI};
 
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit};
+use bevy::picking::pointer::{PointerAction, PointerButton, PointerId, PointerInput};
 use bevy::prelude::*;
-use bevy::window::{CursorMoved, PrimaryWindow};
+use bevy::window::PrimaryWindow;
 use protocol::coords::{Level, level_floor_y};
 use protocol::site::Site;
 
@@ -23,13 +27,17 @@ impl Plugin for CameraPlugin {
         app.init_resource::<CameraSettings>()
             .init_resource::<ViewLevel>()
             .init_resource::<PointerOverUi>()
+            .init_resource::<KeyboardCaptured>()
             .init_resource::<CursorOnPlane>()
             .add_message::<FocusCamera>()
+            .add_message::<WorldRightClick>()
             .add_systems(Startup, spawn_camera)
+            .init_resource::<Framing>()
             .add_systems(
                 Update,
                 (
                     follow_site,
+                    frame_built_area,
                     apply_focus_requests,
                     change_level,
                     orbit_input,
@@ -101,11 +109,23 @@ pub struct LevelMember(pub Level);
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PointerOverUi(pub bool);
 
+/// A secondary click that began and ended over the world without panning.
+#[derive(Message)]
+pub struct WorldRightClick;
+
+/// Set by the UI while a text field has the keyboard, so typing a name does
+/// not pan the camera or pick tools.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct KeyboardCaptured(pub bool);
+
 /// Where the cursor meets the floor plane of the selected level.
 #[derive(Resource, Clone, Copy, Debug, Default)]
 pub struct CursorOnPlane {
     pub point: Option<Vec3>,
     pub level: Level,
+    /// The ray from the camera through the cursor, for picking things that
+    /// stand above the floor.
+    pub ray: Option<Ray3d>,
 }
 
 /// Moves the camera. Fields left `None` keep their current target.
@@ -209,6 +229,96 @@ fn follow_site(
     }
 }
 
+/// How long after the site arrives the camera keeps framing what has been
+/// built, while the world streams in to a joining client.
+pub const FRAMING_WINDOW: f32 = 6.0;
+
+/// Framing the built area for a client that joins a game in progress.
+#[derive(Resource, Default, Debug)]
+pub struct Framing {
+    site_seen_at: Option<f32>,
+    framed: bool,
+    done: bool,
+}
+
+/// The tiles and objects built so far, as a rectangle in tiles `(min, max)`.
+pub fn built_bounds<'a>(
+    grid: &grid::Grid,
+    objects: impl IntoIterator<Item = &'a protocol::build::PlacedObject>,
+) -> Option<(Vec2, Vec2)> {
+    let mut min = Vec2::splat(f32::MAX);
+    let mut max = Vec2::splat(f32::MIN);
+    let mut any = false;
+    for (key, chunk) in grid.chunks() {
+        for (index, &floor) in chunk.layer(grid::Layer::Floor).iter().enumerate() {
+            if floor == 0 {
+                continue;
+            }
+            let tile = key.tile(index);
+            let at = Vec2::new(tile.x as f32, tile.z as f32);
+            min = min.min(at);
+            max = max.max(at + Vec2::ONE);
+            any = true;
+        }
+    }
+    for object in objects {
+        let rect = protocol::build::footprint_rect(object.origin, object.size);
+        min = min.min(Vec2::new(rect.min_x as f32, rect.min_z as f32));
+        max = max.max(Vec2::new(rect.max_x as f32 + 1.0, rect.max_z as f32 + 1.0));
+        any = true;
+    }
+    any.then_some((min, max))
+}
+
+/// The camera distance that fits a rectangle `size` metres across.
+pub fn framing_distance(size: Vec2, settings: &CameraSettings) -> f32 {
+    let half_fov = (settings.fov_degrees.to_radians() * 0.5).tan();
+    (size.max_element() * 0.5 / half_fov * 0.6 + 10.0)
+        .clamp(settings.min_distance.max(24.0), settings.max_distance * 0.8)
+}
+
+/// A client that joins a game in progress starts looking at what has been
+/// built rather than the empty site default. While the world streams in,
+/// the frame follows it; the first time the player moves the camera, or
+/// once [`FRAMING_WINDOW`] has passed, it stops.
+fn frame_built_area(
+    time: Res<Time<Real>>,
+    site: Option<Res<Site>>,
+    grid: Res<grid::Grid>,
+    objects: Query<&protocol::build::PlacedObject>,
+    added: Query<(), Added<protocol::build::PlacedObject>>,
+    settings: Res<CameraSettings>,
+    view: Res<ViewLevel>,
+    mut framing: ResMut<Framing>,
+    mut cameras: Query<&mut OrbitCamera>,
+) {
+    if framing.done || site.is_none() {
+        return;
+    }
+    let now = time.elapsed_secs();
+    let seen = *framing.site_seen_at.get_or_insert(now);
+    if now - seen > FRAMING_WINDOW || cameras.iter().any(|camera| camera.aimed) {
+        framing.done = true;
+        return;
+    }
+    if !grid.is_changed() && added.is_empty() {
+        return;
+    }
+    let Some((min, max)) = built_bounds(&grid, objects.iter()) else {
+        return;
+    };
+    let center = (min + max) * 0.5;
+    let distance = framing_distance(max - min, &settings);
+    for mut camera in &mut cameras {
+        camera.target.focus = Vec3::new(center.x, level_floor_y(view.current), center.y);
+        camera.target.distance = distance;
+        if !framing.framed {
+            camera.current = camera.target;
+        }
+    }
+    framing.framed = true;
+}
+
 fn apply_focus_requests(
     mut requests: MessageReader<FocusCamera>,
     mut view: ResMut<ViewLevel>,
@@ -245,13 +355,14 @@ fn apply_focus_requests(
 
 fn change_level(
     keys: Res<ButtonInput<KeyCode>>,
+    captured: Res<KeyboardCaptured>,
     mut view: ResMut<ViewLevel>,
     mut cameras: Query<&mut OrbitCamera>,
 ) {
-    if keys.just_pressed(KeyCode::PageUp) && view.current < view.max {
+    if !captured.0 && keys.just_pressed(KeyCode::PageUp) && view.current < view.max {
         view.current += 1;
     }
-    if keys.just_pressed(KeyCode::PageDown) && view.current > 0 {
+    if !captured.0 && keys.just_pressed(KeyCode::PageDown) && view.current > 0 {
         view.current -= 1;
     }
     if view.is_changed() {
@@ -261,33 +372,75 @@ fn change_level(
     }
 }
 
+#[derive(Clone, Copy, Default, PartialEq)]
+enum CameraDrag {
+    #[default]
+    Idle,
+    PendingPan(Vec2),
+    Pan,
+    Orbit,
+}
+
 fn orbit_input(
     time: Res<Time<Real>>,
     keys: Res<ButtonInput<KeyCode>>,
-    buttons: Res<ButtonInput<MouseButton>>,
+    captured: Res<KeyboardCaptured>,
     motion: Res<AccumulatedMouseMotion>,
     scroll: Res<AccumulatedMouseScroll>,
-    mut cursor_moved: MessageReader<CursorMoved>,
+    mut pointer: MessageReader<PointerInput>,
+    mut clicks: MessageWriter<WorldRightClick>,
     window: Single<&Window, With<PrimaryWindow>>,
     over_ui: Res<PointerOverUi>,
     settings: Res<CameraSettings>,
     site: Option<Res<Site>>,
     mut cameras: Query<&mut OrbitCamera>,
-    mut drag: Local<Option<MouseButton>>,
+    mut drag: Local<CameraDrag>,
     mut cursor_seen: Local<bool>,
 ) {
     let dt = time.delta_secs().min(0.1);
-    if cursor_moved.read().count() > 0 {
-        *cursor_seen = true;
+    // Typing into a text field: no keyboard camera moves.
+    let empty = ButtonInput::<KeyCode>::default();
+    let keys = if captured.0 { &empty } else { &*keys };
+    // Defer panning through the first few logical pixels so a click is steady.
+    // Read moves in order: a drag can return to its starting point before release.
+    let mut pan_delta = Vec2::ZERO;
+    if !window.focused {
+        *drag = CameraDrag::Idle;
     }
-    // Drags start only outside the UI, then continue anywhere.
-    for button in [MouseButton::Right, MouseButton::Middle] {
-        if buttons.just_pressed(button) && !over_ui.0 {
-            *drag = Some(button);
+    for event in pointer.read().filter(|e| e.pointer_id == PointerId::Mouse) {
+        let position = event.location.position;
+        match event.action {
+            PointerAction::Press(PointerButton::Secondary) if window.focused && !over_ui.0 => {
+                *drag = CameraDrag::PendingPan(position);
+            }
+            PointerAction::Press(PointerButton::Middle) if window.focused && !over_ui.0 => {
+                *drag = CameraDrag::Orbit;
+            }
+            PointerAction::Move { delta } => {
+                *cursor_seen = true;
+                match *drag {
+                    CameraDrag::PendingPan(start) if start.distance(position) >= 4.0 => {
+                        pan_delta += position - start;
+                        *drag = CameraDrag::Pan;
+                    }
+                    CameraDrag::Pan => pan_delta += delta,
+                    _ => {}
+                }
+            }
+            PointerAction::Release(PointerButton::Secondary) if *drag != CameraDrag::Orbit => {
+                if let CameraDrag::PendingPan(_) = *drag
+                    && !over_ui.0
+                {
+                    clicks.write(WorldRightClick);
+                }
+                *drag = CameraDrag::Idle;
+            }
+            PointerAction::Release(PointerButton::Middle) if *drag == CameraDrag::Orbit => {
+                *drag = CameraDrag::Idle;
+            }
+            PointerAction::Cancel => *drag = CameraDrag::Idle,
+            _ => {}
         }
-    }
-    if drag.is_some_and(|button| !buttons.pressed(button)) {
-        *drag = None;
     }
 
     for mut camera in &mut cameras {
@@ -312,7 +465,7 @@ fn orbit_input(
         if settings.edge_pan
             && *cursor_seen
             && window.focused
-            && drag.is_none()
+            && *drag == CameraDrag::Idle
             && let Some(cursor) = window.cursor_position()
         {
             let size = window.size();
@@ -334,6 +487,14 @@ fn orbit_input(
             camera.aimed = true;
         }
 
+        // Any input of the player's own stops automatic framing.
+        if keys.any_pressed([KeyCode::KeyQ, KeyCode::KeyE])
+            || *drag == CameraDrag::Orbit
+            || pan_delta != Vec2::ZERO
+            || (!over_ui.0 && scroll.delta.y != 0.0)
+        {
+            camera.aimed = true;
+        }
         let target = &mut camera.target;
         // Q/E orbit.
         if keys.pressed(KeyCode::KeyQ) {
@@ -344,21 +505,17 @@ fn orbit_input(
         }
 
         // Mouse drags.
-        let delta = motion.delta;
-        match *drag {
-            Some(MouseButton::Middle) => {
-                target.yaw -= delta.x * 0.006;
-                target.pitch += delta.y * 0.004;
-            }
-            Some(MouseButton::Right) => {
-                // Move the focus so the floor under the cursor follows it.
-                let metres_per_pixel =
-                    2.0 * target.distance * (settings.fov_degrees.to_radians() * 0.5).tan()
-                        / window.height().max(1.0);
-                let step = delta * metres_per_pixel;
-                target.focus += -right * step.x + forward * step.y / target.pitch.sin().max(0.3);
-            }
-            _ => {}
+        if *drag == CameraDrag::Orbit {
+            target.yaw -= motion.delta.x * 0.006;
+            target.pitch += motion.delta.y * 0.004;
+        }
+        if pan_delta != Vec2::ZERO {
+            // Move the focus so the floor under the cursor follows it.
+            let metres_per_pixel =
+                2.0 * target.distance * (settings.fov_degrees.to_radians() * 0.5).tan()
+                    / window.height().max(1.0);
+            let step = pan_delta * metres_per_pixel;
+            target.focus += -right * step.x + forward * step.y / target.pitch.sin().max(0.3);
         }
 
         // Wheel zoom, not over the UI.
@@ -413,17 +570,20 @@ fn project_cursor(
     view: Res<ViewLevel>,
     mut cursor: ResMut<CursorOnPlane>,
 ) {
-    let point = window.cursor_position().and_then(|position| {
+    let ray = window.cursor_position().and_then(|position| {
         let (camera, transform) = cameras.iter().next()?;
-        let ray = camera
+        camera
             .viewport_to_world(&GlobalTransform::from(*transform), position)
-            .ok()?;
+            .ok()
+    });
+    let point = ray.and_then(|ray| {
         let plane = Vec3::Y * level_floor_y(view.current);
         ray.plane_intersection_point(plane, InfinitePlane3d::new(Vec3::Y))
     });
     *cursor = CursorOnPlane {
         point,
         level: view.current,
+        ray,
     };
 }
 
@@ -441,5 +601,79 @@ fn apply_level_visibility(
             Visibility::Inherited
         };
         visibility.set_if_neq(wanted);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::camera::RenderTarget;
+    use bevy::picking::pointer::Location;
+
+    #[test]
+    fn right_click_and_pan_are_mutually_exclusive() {
+        let mut app = App::new();
+        app.init_resource::<Time<Real>>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<KeyboardCaptured>()
+            .init_resource::<AccumulatedMouseMotion>()
+            .init_resource::<AccumulatedMouseScroll>()
+            .init_resource::<PointerOverUi>()
+            .init_resource::<CameraSettings>()
+            .add_message::<PointerInput>()
+            .add_message::<WorldRightClick>()
+            .add_systems(Update, orbit_input);
+        let window = app
+            .world_mut()
+            .spawn((Window::default(), PrimaryWindow))
+            .id();
+        let camera = app.world_mut().spawn(OrbitCamera::default()).id();
+        let input = |app: &mut App, action, x| {
+            app.world_mut().write_message(PointerInput::new(
+                PointerId::Mouse,
+                Location {
+                    target: RenderTarget::default().normalize(Some(window)).unwrap(),
+                    position: Vec2::new(x, 100.0),
+                },
+                action,
+            ));
+        };
+        let focus = |app: &App| app.world().get::<OrbitCamera>(camera).unwrap().target.focus;
+        let clicks = |app: &mut App| {
+            app.world_mut()
+                .resource_mut::<Messages<WorldRightClick>>()
+                .drain()
+                .count()
+        };
+        let press = PointerAction::Press(PointerButton::Secondary);
+        let release = PointerAction::Release(PointerButton::Secondary);
+        let movement = |dx| PointerAction::Move {
+            delta: Vec2::new(dx, 0.0),
+        };
+        let start = focus(&app);
+
+        input(&mut app, press, 100.0);
+        input(&mut app, movement(1.0), 101.0);
+        input(&mut app, release, 101.0);
+        app.update();
+        assert_eq!(focus(&app), start);
+        assert_eq!(clicks(&mut app), 1);
+
+        input(&mut app, press, 100.0);
+        input(&mut app, movement(12.0), 112.0);
+        app.update();
+        assert_ne!(focus(&app), start);
+        input(&mut app, movement(-12.0), 100.0);
+        input(&mut app, release, 100.0);
+        app.update();
+        assert_eq!(clicks(&mut app), 0);
+
+        app.world_mut().resource_mut::<PointerOverUi>().0 = true;
+        input(&mut app, press, 100.0);
+        app.update();
+        app.world_mut().resource_mut::<PointerOverUi>().0 = false;
+        input(&mut app, release, 100.0);
+        app.update();
+        assert_eq!(clicks(&mut app), 0);
     }
 }

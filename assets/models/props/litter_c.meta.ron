@@ -1,0 +1,8 @@
+(
+    id: "litter_c",
+    category: "props",
+    bounds: (min: (-0.3108, 0.0, -0.3063), max: (0.406, 0.0977, 0.3013)),
+    sockets: {},
+    animations: [],
+    triangles: 274,
+)

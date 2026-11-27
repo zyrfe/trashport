@@ -1,0 +1,8 @@
+(
+    id: "pest_nest",
+    category: "props",
+    bounds: (min: (-0.4404, 0.0, -0.4485), max: (0.4675, 0.6478, 0.4722)),
+    sockets: {},
+    animations: [],
+    triangles: 3186,
+)

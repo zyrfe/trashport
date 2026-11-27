@@ -11,5 +11,7 @@ workspace = true
 protocol.workspace = true
 content.workspace = true
 grid.workspace = true
+fields.workspace = true
+rooms.workspace = true
 camera.workspace = true
-bevy = { workspace = true, features = ["3d", "ui", "jpeg"] }
+bevy = { workspace = true, features = ["3d", "ui", "jpeg", "system_font_discovery"] }

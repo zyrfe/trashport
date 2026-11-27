@@ -11,6 +11,9 @@ use content::{AssetsRoot, ModelMetas};
 use protocol::build::PlacedObject;
 use protocol::defs::{GameData, ObjectDef, ObjectLayer};
 
+use crate::characters::{CharacterLibrary, CharacterRig};
+use crate::picking::{PickKind, Pickable3d};
+
 /// Shared meshes and materials for model visuals, and which models exist.
 #[derive(Resource)]
 pub struct ModelAssets {
@@ -89,6 +92,7 @@ pub struct ModelSpawner<'w> {
     root: Res<'w, AssetsRoot>,
     asset_server: Res<'w, AssetServer>,
     materials: ResMut<'w, Assets<StandardMaterial>>,
+    characters: ResMut<'w, CharacterLibrary>,
 }
 
 impl ModelSpawner<'_> {
@@ -125,6 +129,43 @@ impl ModelSpawner<'_> {
             ));
             return;
         }
+        self.attach_placeholder(commands, entity, tint_id, placeholder_size);
+    }
+
+    /// Adds an animated character model as a child of `entity`, sharing the
+    /// scene and animation graph with every other character using the same
+    /// model. Falls back to a placeholder box like [`Self::attach`]. Put a
+    /// [`Gait`](crate::characters::Gait) on `entity` to choose idle or walk;
+    /// `phase` (0..1) offsets where in the loop this one starts.
+    pub fn attach_character(
+        &mut self,
+        commands: &mut Commands,
+        entity: Entity,
+        model_path: &str,
+        tint_id: &str,
+        placeholder_size: Vec3,
+        phase: f32,
+    ) {
+        if !self.model_exists(model_path) {
+            self.attach_placeholder(commands, entity, tint_id, placeholder_size);
+            return;
+        }
+        let scene = self.characters.scene(&self.asset_server, model_path);
+        commands.entity(entity).with_child((
+            ModelVisual,
+            CharacterRig::new(model_path, phase),
+            ModelScene(scene.clone()),
+            WorldAssetRoot(scene),
+        ));
+    }
+
+    fn attach_placeholder(
+        &mut self,
+        commands: &mut Commands,
+        entity: Entity,
+        tint_id: &str,
+        placeholder_size: Vec3,
+    ) {
         let materials = &mut self.materials;
         let tint = self
             .assets
@@ -190,5 +231,19 @@ pub(crate) fn add_object_visual(
         placeholder_height(def, &metas),
         footprint.d as f32 - 0.1,
     );
+    // Pick by the model's bounds, but never smaller than a thin footprint
+    // slab, so flat things like pads can still be clicked.
+    let (min, max) = match metas.get(&def.id) {
+        Some(meta) => (meta.bounds.min(), meta.bounds.max()),
+        None => (
+            Vec3::new(-size.x * 0.5, 0.0, -size.z * 0.5),
+            Vec3::new(size.x * 0.5, size.y, size.z * 0.5),
+        ),
+    };
+    commands.entity(add.entity).insert(Pickable3d::new(
+        min.min(Vec3::new(-size.x * 0.5, 0.0, -size.z * 0.5)),
+        max.max(Vec3::new(size.x * 0.5, 0.05, size.z * 0.5)),
+        PickKind::Object,
+    ));
     models.attach(&mut commands, add.entity, &def.model_path(), &def.id, size);
 }

@@ -1,0 +1,12 @@
+(
+    id: "sofa",
+    category: "props",
+    bounds: (min: (-0.9572, 0.0, -0.4487), max: (0.9714, 0.9052, 0.44)),
+    sockets: {
+        "seat_1": (translation: (-0.42, 0.46, 0.05), yaw: 0.0),
+        "seat_2": (translation: (0.42, 0.46, 0.05), yaw: 0.0),
+        "use": (translation: (0.0, 0.0, 0.8), yaw: 3.1416),
+    },
+    animations: [],
+    triangles: 2334,
+)

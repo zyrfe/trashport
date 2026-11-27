@@ -1,10 +1,15 @@
 // Wall types. The grid stores each edge's wall as its 1-based position in
 // this list (0 means no wall), so append new types at the end.
 //
-// color: sRGB for the generated wall mesh
-// cost:  per edge
+// color:    sRGB for the generated wall mesh
+// cost:     per edge
+// passable: walkers step through it, a doorway (default false). It still
+//           encloses a room like a wall and is always one tile wide
+// model:    model drawn on each edge, under models/structures/ (default
+//           none: a plain slab in the colour)
 [
-    (id: "corrugated", name: "Corrugated Panel", color: (214, 196, 160), cost: 40),
+    (id: "corrugated", name: "Corrugated Panel", color: (214, 196, 160), cost: 40, model: Some("wall_panel")),
     (id: "rust", name: "Rusty Sheet", color: (176, 104, 72), cost: 30),
     (id: "plaster", name: "Plaster", color: (232, 226, 214), cost: 55),
+    (id: "doorway", name: "Doorway", color: (214, 196, 160), cost: 60, passable: true, model: Some("door_frame")),
 ]

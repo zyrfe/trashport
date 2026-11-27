@@ -19,19 +19,32 @@ One crate per major functional area. Each area crate exposes a Bevy plugin and o
 | `crates/grid` | Chunked tile grid, edge walls, levels, grid replication |
 | `crates/net` | Replicon and transport wiring, hosting, joining, players |
 | `crates/build` | Construction: floor, wall and object commands and their validation |
-| `crates/peons` | Everything that walks: staff and patrons, needs, pathfinding, jobs |
+| `crates/content` | Finds `assets/`, loads RON data files and model sidecars. Usable headless |
+| `crates/clock` | Fixed tick, game speed, the `SimSet` phases |
+| `crates/rooms` | Rooms and bays: designated floor with a type, requirements, and whether it works |
+| `crates/nav` | Pathfinding: walkability, routes, flow fields |
+| `crates/fields` | Per-tile byte fields (grime, litter, later wear and contamination), low-rate replication |
+| `crates/jobs` | The job board: work posted by world state, claimed by staff |
+| `crates/peons` | Everything that walks: staff and patrons, needs, behaviour |
+| `crates/grime` | Cleanliness: grime, litter, bins, cleaning jobs |
+| `crates/wear` | Object wear, breakdowns, repair jobs |
+| `crates/pests` | Nests, vermin, what they damage, how they are cleared |
+| `crates/profile` | Port reputation, appeal, class (gas station up to full-service spaceport) and its objectives |
+| `crates/research` | Research points, projects, unlocks, and the modifiers other systems apply |
 | `crates/ships` | Ship traffic: schedules, landing, docking, fuelling, departure |
 | `crates/economy` | Goods, stock, prices, wallets, ledger |
 | `crates/camera` | Orbit camera and level view |
 | `crates/view` | Model loading and drawing of replicated entities |
+| `crates/buildtools` | Build-mode tool state, mouse gestures, placement ghost |
 | `crates/ui` | HUD, build toolbar, panels |
+| `crates/devtools` | Dev flags (`--demo`, `--screenshot`, `--exit-after`) and the demo script |
 | `crates/sim` | Plugin group of the headless area crates. Runs with no window, tested with `cargo test` |
 | `crates/client` | Plugin group of the rendering and input crates |
 | `crates/server` | Headless dedicated server binary |
 | `crates/game` | The shipped binary: client plus in-process server |
 | `tools/assetpipe` | Blender integration: the export pipeline, run from the game's build |
 
-Headless area crates (`grid`, `net`, `build`, `peons`, `ships`, `economy`) must not depend on rendering or windowing. A new functional area gets a new crate, not a new module in an existing one.
+Headless area crates (`content`, `net`, `clock`, `grid`, `build`, `nav`, `fields`, `jobs`, `peons`, `ships`, `economy`, `grime`, `wear`, `pests`, `profile`, `research`, `rooms`) must not depend on rendering or windowing. Area crates talk to each other through types and messages in `protocol`, so `grime`, `wear` and `pests` do not depend on `peons`, `ships` or `economy`. Replicated types and commands are registered in their own headless area crate, never in a client crate. A new functional area gets a new crate, not a new module in an existing one.
 | `assets/data/` | RON data files: objects, goods, ships, species |
 | `assets/blend/<category>/<id>.blend` | Asset sources. The source of truth, edited in Blender |
 | `assets/models/<category>/<id>.glb` | Generated exports. Never edit by hand |
@@ -62,6 +75,12 @@ Headless area crates (`grid`, `net`, `build`, `peons`, `ships`, `economy`) must 
 
 ## Commands
 
-- `cargo run -p game` runs the game, hosting in-process.
+- `cargo run --release` runs the main game from the workspace root, hosting in-process.
 - `cargo test --workspace` runs the tests.
 - `cargo run -p assetpipe` exports changed `.blend` files.
+- `TRASHPORT_SKIP_ASSETS=1` skips the Blender export step in a build.
+- Dev flags on the game: `--demo`, `--speed <0-3>`, `--screenshot <png>`, `--screenshot-at t1,t2`, `--exit-after <s>`, `--select <what>`, `--focus x,z`, `--zoom <m>`, `--ledger`.
+
+## Working in parallel
+
+When several agents work at once, each owns named crates and edits nothing else. Each uses its own build folder (`CARGO_TARGET_DIR=target/agents/<name>`) so builds do not queue behind each other. Run builds, tests and the game in the foreground with a timeout; do not start background work and wait on it.

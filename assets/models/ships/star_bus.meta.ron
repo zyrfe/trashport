@@ -1,0 +1,11 @@
+(
+    id: "star_bus",
+    category: "ships",
+    bounds: (min: (-3.6723, 0.0, -5.43), max: (3.6723, 5.01, 5.285)),
+    sockets: {
+        "fuel": (translation: (1.83, 1.42, -1.2), yaw: 1.5708),
+        "ramp": (translation: (-3.48, 0.0, -0.6), yaw: -1.5708),
+    },
+    animations: [],
+    triangles: 17556,
+)

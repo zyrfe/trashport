@@ -1,6 +1,6 @@
 # Trashport — Scope (working title)
 
-Draft 4, 2026-11-26. Section 12 lists what has been decided and what is still open. Everything else is a proposal until someone disagrees with it.
+Draft 5, 2026-11-27. Section 13 lists what has been decided and what is still open. Everything else is a proposal until someone disagrees with it.
 
 ## 1. The game
 
@@ -349,7 +349,63 @@ Each milestone is playable and each runs in multiplayer.
 
 Competitive play is placed at 4, before the illicit economy, so that smuggling is designed against real rivals from the start.
 
-## 12. Decisions
+## 12. Progression: gas station to spaceport
+
+The game follows the Two Point pattern: research unlocks new things to install, and what is installed raises the port's profile, efficiency or capability. A new game starts as a one-pump gas station and ends as a full-service spaceport.
+
+### Port class
+
+The port has a class, like a Two Point hospital's stars. Each class has objectives to reach it and rewards for reaching it.
+
+| Class | The port is | Reaching it opens |
+|---|---|---|
+| 1. Gas Station | A pad, a pump, a tank and a drinks fridge | The starting kit |
+| 2. Truck Stop | Food, seating, staff, somewhere to sit out a refuel | Cleaning and maintenance, larger ships |
+| 3. Waystation | Several pads, repairs, a proper shop | Freight, customs, the first incidents |
+| 4. Regional Port | Passengers, gates, baggage, security | Scheduled routes, rivals take notice |
+| 5. Full-Service Spaceport | Everything, including the things best not listed on the sign | Special atmospheres, the illicit economy at scale |
+
+- **Objectives** are typed conditions read from data: ships served, reputation, pads, staff, cash earned, objects installed, research completed.
+- **Rewards** are a cash grant, new research projects, and a traffic tier that decides which ship classes arrive and how often.
+- The later classes line up with the build order in section 11: each milestone there fills in what a class promises.
+
+### Reputation and appeal
+
+- **Reputation** (0 to 100) is how well the port treats visitors. It moves slowly toward a target built from named terms: ships served against ships turned away, customer outcomes, cleanliness, broken equipment, visible pests. The player can see each term.
+- **Appeal** is how many notice the port. Installed objects such as signs and lights add to it, with diminishing returns per kind.
+
+### Research
+
+- The player builds a research object, the Tinkering Bench, and sets a funding level. Funded benches produce research points. Researchers as a staff role come later and make a bench faster.
+- Points go to one active project at a time, with a queue.
+- Projects sit in three branches:
+  - **Profile**: things that attract more and better ships.
+  - **Efficiency**: things that make the port faster or cheaper to run.
+  - **Capability**: things that let the port do something it could not.
+- A project's effect is one of three kinds: it unlocks an object to build, it grants a modifier that another system applies (pump flow, shelf capacity, wholesale cost, staff speed, grime build-up, and so on), or it grants a named capability for a system to check.
+- The tree is also the roadmap. Projects for systems that do not exist yet appear as "coming later" and cannot be researched.
+
+### Rooms, bays and the promenade
+
+The port grows by blocking out bays and furnishing them, as Two Point Museum does with its designated spaces. A row of bays along a concourse is a promenade.
+
+- **A room is designated floor, not a walled box.** The player drags out an area, picks a type, and furnishes it. Bays are often open-fronted, so walls are the player's choice. Only some types, such as restrooms, must be enclosed with an entrance.
+- **Room types are data**: shop, diner, snack bar, restroom, staff room, lounge, workshop. Each lists a minimum size, required objects by tag (a counter, a cooker, tables), optional objects that improve it, the customer needs it serves, and the staff it needs.
+- **The game says what is missing.** Each room shows a checklist: too small, missing two tables, needs a wall on one side, no way in, no staff assigned. A room that meets its list is working.
+- **Loose objects still work.** A drinks fridge standing alone on the apron sells drinks. Rooms are how the port scales up, not a requirement.
+- **Rooms earn as units.** A working diner has a counter where customers order, a cook, tables where they sit, and its own income and running costs. The player compares bays, not individual fridges.
+- **Rooms are what classes and research unlock.** A Truck Stop can open a diner; a Waystation a proper shop. This replaces unlocking loose objects one at a time for most of the tree.
+- **Foot traffic comes from passengers.** Crew on a refuelling stop are a trickle. A promenade needs passengers on layover, who arrive with time to kill and money to spend. They are the first patron kind after crew.
+
+This refines the base design in section 4.1: free-form walls stay, but a room's identity comes from its designation. Sealed volumes found by flood fill are still needed later for atmospheres and are a separate layer.
+
+### Rules that follow
+
+- An object with no unlock rule is always buildable, so adding content never makes something unbuildable by accident.
+- Unlocks are enforced on the server. The client only displays them.
+- Every tuning number a project changes goes through one published table of modifiers, not through special cases in each system.
+
+## 13. Decisions
 
 ### Decided
 
@@ -363,6 +419,9 @@ Competitive play is placed at 4, before the illicit economy, so that smuggling i
 8. **1 to 8 players.**
 9. **Perspective camera with a gentle field of view**, as in the Two Point games.
 10. **Site size comes from a map type** chosen at game creation. The largest is about eight times a typical Two Point Campus map (section 4.1).
+11. **Progression follows the Two Point pattern.** Research unlocks things to install, which raise profile, efficiency or capability. The port starts as a gas station and ends as a full-service spaceport (section 12).
+12. **One crate per major functional area** (see CLAUDE.md for the list).
+13. **Rooms are designated bays**, furnished to a checklist, in the manner of Two Point Museum. The target is a promenade of shops, food and restrooms along a concourse (section 12).
 
 ### Open
 

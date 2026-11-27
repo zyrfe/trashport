@@ -25,10 +25,14 @@ use grid::Grid;
 use net::is_server;
 use protocol::build::{BuildCommand, FloorId, PlacedObject, WallId, footprint_rect};
 use protocol::coords::{Edge, Level, TilePos};
-use protocol::defs::{GameData, ObjectLayer};
+use protocol::defs::{GameData, ObjectKind, ObjectLayer};
 use protocol::feedback::CommandRejected;
 use protocol::players::{Player, PlayerId};
 use protocol::site::Site;
+
+mod stairs;
+
+pub use stairs::{StairsRef, StairsRejection, check_stairs_placement, check_stairs_removal};
 
 /// Largest floor rectangle one command may cover.
 pub const MAX_RECT_AREA: usize = 64 * 64;
@@ -44,7 +48,12 @@ impl Plugin for BuildPlugin {
             .add_client_message::<BuildCommand>(Channel::Ordered)
             .add_observer(index_inserted_object)
             .add_observer(unindex_removed_object)
-            .add_systems(Update, process_build_commands.run_if(is_server));
+            .add_systems(
+                Update,
+                process_build_commands
+                    .in_set(clock::CommandStep::Build)
+                    .run_if(is_server),
+            );
     }
 }
 
@@ -104,12 +113,55 @@ impl ObjectIndex {
         }
     }
 
+    /// Where an object stands, as a key that sorts the same way every run:
+    /// see [`ObjectKey`]. `None` for an entity that is not a placed object.
+    pub fn key(&self, entity: Entity) -> Option<ObjectKey> {
+        self.get(entity).map(ObjectKey::of)
+    }
+
+    /// Every object, in [`ObjectKey`] order: by level, then row, then
+    /// column, standing objects before ground ones. Use this, not
+    /// [`ObjectIndex::iter`], wherever the order changes what happens.
+    pub fn iter_sorted(&self) -> Vec<(Entity, &PlacedObject)> {
+        let mut objects: Vec<(Entity, &PlacedObject)> = self.iter().collect();
+        objects.sort_by_key(|(_, object)| ObjectKey::of(object));
+        objects
+    }
+
     /// Whether `edge` runs through the middle of an object, so no wall can stand there.
     pub fn splits_object(&self, edge: Edge) -> bool {
         let [a, b] = edge.tiles();
         [ObjectLayer::Standard, ObjectLayer::Ground]
             .into_iter()
             .any(|layer| self.at(a, layer).is_some() && self.at(a, layer) == self.at(b, layer))
+    }
+}
+
+/// A placed object's place, as a key that sorts the same way on every run
+/// and after a load: its level, the row and column of its minimum corner,
+/// and its layer (standing first). No two objects share one, since objects
+/// on one layer never overlap. Use it to break ties between objects instead
+/// of their entities, whose ids depend on everything else spawned before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ObjectKey {
+    pub level: Level,
+    pub z: i32,
+    pub x: i32,
+    /// 0 for standing objects, 1 for ground ones.
+    pub layer: u8,
+}
+
+impl ObjectKey {
+    pub fn of(object: &PlacedObject) -> Self {
+        Self {
+            level: object.origin.level,
+            z: object.origin.z,
+            x: object.origin.x,
+            layer: match object.layer {
+                ObjectLayer::Standard => 0,
+                ObjectLayer::Ground => 1,
+            },
+        }
     }
 }
 
@@ -156,6 +208,15 @@ pub enum BuildRejection {
     NothingToChange,
     /// Refused by a [`BuildRequest`] observer, for example for lack of money.
     Refused(String),
+    /// Stairs cannot go here, or this would get in the way of stairs.
+    Stairs(StairsRejection),
+    /// The object would stand in front of a doorway, on one side or the
+    /// other, so nobody could walk through it.
+    BlocksDoorway,
+    /// Something that blocks movement stands where the doorway would open.
+    DoorwayBlocked(String),
+    /// A doorway upstairs needs floor to step onto on both sides.
+    DoorwayNeedsFloor,
 }
 
 impl fmt::Display for BuildRejection {
@@ -176,6 +237,12 @@ impl fmt::Display for BuildRejection {
             BuildRejection::NothingThere => write!(f, "Nothing to remove"),
             BuildRejection::NothingToChange => write!(f, "Already built"),
             BuildRejection::Refused(reason) => write!(f, "{reason}"),
+            BuildRejection::Stairs(reason) => write!(f, "{reason}"),
+            BuildRejection::BlocksDoorway => write!(f, "Would block a doorway"),
+            BuildRejection::DoorwayBlocked(name) => write!(f, "{name} blocks the doorway"),
+            BuildRejection::DoorwayNeedsFloor => {
+                write!(f, "A doorway needs floor on both sides")
+            }
         }
     }
 }
@@ -367,8 +434,19 @@ pub fn plan(
                 owner,
             };
             check_object_placement(ctx, &object)?;
+            let mut changes = Vec::new();
+            if def.kind == ObjectKind::Stairs {
+                // The stairwell is cut in the same command.
+                for tile in check_stairs_placement(ctx, &object)? {
+                    changes.push(BuildChange::Floor {
+                        tile,
+                        floor: FloorId::NONE,
+                    });
+                }
+            }
+            changes.push(BuildChange::SpawnObject(object));
             Ok(BuildPlan {
-                changes: vec![BuildChange::SpawnObject(object)],
+                changes,
                 cost: def.cost,
                 skipped: Vec::new(),
             })
@@ -383,6 +461,15 @@ pub fn plan(
                 .get(entity)
                 .cloned()
                 .ok_or(BuildRejection::NothingThere)?;
+            if ctx.is_stairs(&object) {
+                check_stairs_removal(
+                    ctx,
+                    StairsRef {
+                        entity,
+                        layout: protocol::build::StairsLayout::of(&object),
+                    },
+                )?;
+            }
             Ok(BuildPlan {
                 changes: vec![BuildChange::DespawnObject { entity, object }],
                 cost: 0,
@@ -404,6 +491,9 @@ pub fn check_floor_placement(
     if tile.level > 0 && !ctx.grid.has_floor(tile.with_level(tile.level - 1)) {
         return Err(BuildRejection::NeedsSupport);
     }
+    if ctx.stairs_below(tile).is_some() {
+        return Err(StairsRejection::Stairwell.into());
+    }
     if ctx.grid.floor(tile) == floor {
         return Err(BuildRejection::NothingToChange);
     }
@@ -421,6 +511,9 @@ pub fn check_floor_removal(ctx: &BuildContext, tile: TilePos) -> Result<(), Buil
     if tile.level + 1 < ctx.site.levels && ctx.grid.has_floor(tile.with_level(tile.level + 1)) {
         return Err(BuildRejection::SupportsFloorAbove);
     }
+    if tile.level > 0 && !ctx.stairs_ending_at(tile).is_empty() {
+        return Err(StairsRejection::ServesStairs.into());
+    }
     if tile.level > 0 {
         if ctx.objects.top_at(tile).is_some() {
             return Err(BuildRejection::SupportsObject);
@@ -434,7 +527,15 @@ pub fn check_floor_removal(ctx: &BuildContext, tile: TilePos) -> Result<(), Buil
     Ok(())
 }
 
-/// Whether `wall` can stand on `edge`.
+/// Whether `wall` can stand on `edge`, replacing whatever wall or doorway
+/// is there. On upper levels it needs floor on one side, or a stairwell,
+/// whose stairs hold up the walls along it.
+///
+/// A doorway (a passable wall type) also needs both sides open to step
+/// onto: no movement-blocking object on either tile, and floor on both on an
+/// upper level. The one exception is the foot or top of stairs, where the
+/// walk up passes through the doorway. Unlike a wall, a doorway may stand
+/// across the foot or the top of stairs; neither may cross a stairwell.
 pub fn check_wall_placement(
     ctx: &BuildContext,
     edge: Edge,
@@ -443,12 +544,17 @@ pub fn check_wall_placement(
     if !ctx.site.contains_edge(edge) {
         return Err(BuildRejection::OutOfBounds);
     }
-    let [a, b] = edge.tiles();
-    if edge.level > 0 && !ctx.grid.has_floor(a) && !ctx.grid.has_floor(b) {
+    if !ctx.wall_supported(edge) {
         return Err(BuildRejection::NeedsFloor);
     }
     if ctx.objects.splits_object(edge) {
         return Err(BuildRejection::ObjectInTheWay);
+    }
+    if ctx.wall_blocks_stairs(edge, wall) {
+        return Err(StairsRejection::BlocksStairs.into());
+    }
+    if ctx.data.wall_passable(wall) {
+        ctx.check_doorway_sides(edge)?;
     }
     if ctx.grid.wall(edge) == wall {
         return Err(BuildRejection::NothingToChange);
@@ -456,8 +562,63 @@ pub fn check_wall_placement(
     Ok(())
 }
 
+impl BuildContext<'_> {
+    /// Whether a doorway stands on `edge`.
+    pub fn is_doorway(&self, edge: Edge) -> bool {
+        self.data.wall_passable(self.grid.wall(edge))
+    }
+
+    /// Whether a solid wall, not a doorway, stands on `edge`.
+    pub fn has_solid_wall(&self, edge: Edge) -> bool {
+        self.grid.has_wall(edge) && !self.is_doorway(edge)
+    }
+
+    /// Both sides of a doorway on `edge` can be stepped onto (see
+    /// [`check_wall_placement`]).
+    fn check_doorway_sides(&self, edge: Edge) -> Result<(), BuildRejection> {
+        if self.is_stairs_end(edge) {
+            return Ok(());
+        }
+        for tile in edge.tiles() {
+            if let Some(name) = stairs::blocker_at(self, tile) {
+                return Err(BuildRejection::DoorwayBlocked(name));
+            }
+            if tile.level > 0 && !self.grid.has_floor(tile) {
+                return Err(BuildRejection::DoorwayNeedsFloor);
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether a movement-blocking `object` would stand against a doorway:
+    /// one is on an edge of its footprint. A doorway across the foot of
+    /// stairs being placed is their way in and is fine.
+    fn object_blocks_doorway(&self, object: &PlacedObject) -> bool {
+        if !self.blocks_movement(object) {
+            return false;
+        }
+        let rect = footprint_rect(object.origin, object.size);
+        let foot: Vec<Edge> = if self.is_stairs(object) {
+            protocol::build::StairsLayout::of(object)
+                .front_edges()
+                .collect()
+        } else {
+            Vec::new()
+        };
+        rect.tiles().any(|tile| {
+            tile.edges().into_iter().any(|edge| {
+                let [a, b] = edge.tiles();
+                let boundary = rect.contains(a) != rect.contains(b);
+                boundary && !foot.contains(&edge) && self.is_doorway(edge)
+            })
+        })
+    }
+}
+
 /// Whether `object` fits: inside the site, on floor if upstairs, not
-/// overlapping another object on its layer, and with no wall through it.
+/// overlapping another object on its layer, with no wall through it, and,
+/// if it blocks movement, not on the entry or landing of stairs nor against
+/// a doorway. Stairs themselves also need [`check_stairs_placement`].
 pub fn check_object_placement(
     ctx: &BuildContext,
     object: &PlacedObject,
@@ -476,6 +637,12 @@ pub fn check_object_placement(
     }
     if rect.interior_edges().any(|edge| ctx.grid.has_wall(edge)) {
         return Err(BuildRejection::WallInTheWay);
+    }
+    if stairs::object_blocks_stairs(ctx, object) {
+        return Err(StairsRejection::BlocksStairs.into());
+    }
+    if ctx.object_blocks_doorway(object) {
+        return Err(BuildRejection::BlocksDoorway);
     }
     Ok(())
 }

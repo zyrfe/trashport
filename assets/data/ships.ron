@@ -1,0 +1,60 @@
+// Ship classes that visit the port. Loaded by server and client at startup.
+//
+// id:             stable id, used in the Ship component and save files
+// name:           display name of the class
+// model:          model id under assets/models/ships/. The sidecar's `ramp`
+//                 socket is where the crew come ashore
+// crew:           crew aboard, inclusive range (min, max)
+// fuel_wanted:    litres the captain wants, inclusive range
+// max_fuel_price: the most the captain will pay per litre, in credits. Each
+//                 ship draws its own limit from this range; above it, the
+//                 ship buys no fuel at all
+// frequency:      relative frequency among ship classes; 0 never comes
+// callsigns:      callsign prefixes; a number is added
+// passengers:     passengers aboard, inclusive range (default (0, 0)). They
+//                 go ashore when the ship docks and spend the layover in
+//                 the port
+// layover_minutes: game minutes the ship plans to stay docked (default 0).
+//                 Crew and passengers are called back when it ends. 0 is a
+//                 refuelling stop: gone once fuelled and everyone is aboard
+// min_tier:       the lowest traffic tier at which the class comes (default
+//                 1). A port's tier comes with its class (port_classes.ron)
+//
+// How often ships come at all is in crates/ships/src/tuning.rs.
+[
+    (
+        id: "shuttle_small",
+        name: "Puddle Jumper",
+        model: "shuttle_small",
+        crew: (2, 4),
+        fuel_wanted: (150, 350),
+        max_fuel_price: (1.40, 2.60),
+        frequency: 3.0,
+        callsigns: ["GRUB", "ZIP", "MOTH", "BLIP", "SNIV"],
+        min_tier: 1,
+    ),
+    (
+        id: "hauler_medium",
+        name: "Sludge Hauler",
+        model: "hauler_medium",
+        crew: (3, 6),
+        fuel_wanted: (400, 900),
+        max_fuel_price: (1.40, 2.30),
+        frequency: 1.0,
+        callsigns: ["HAUL", "BRICK", "OOZE", "LUMP"],
+        min_tier: 1,
+    ),
+    (
+        id: "star_bus",
+        name: "Star Bus",
+        model: "star_bus",
+        crew: (2, 3),
+        fuel_wanted: (500, 1000),
+        max_fuel_price: (1.45, 2.40),
+        frequency: 1.5,
+        callsigns: ["BUS", "COACH", "GAWK", "TOUR", "SNAP"],
+        passengers: (16, 30),
+        layover_minutes: 360,
+        min_tier: 2,
+    ),
+]

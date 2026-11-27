@@ -1,0 +1,23 @@
+[package]
+name = "research"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+protocol.workspace = true
+net.workspace = true
+clock.workspace = true
+build.workspace = true
+rooms.workspace = true
+bevy.workspace = true
+bevy_replicon.workspace = true
+
+[dev-dependencies]
+grid.workspace = true
+economy.workspace = true
+content.workspace = true
+ron.workspace = true

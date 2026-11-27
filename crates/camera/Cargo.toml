@@ -9,4 +9,5 @@ workspace = true
 
 [dependencies]
 protocol.workspace = true
+grid.workspace = true
 bevy = { workspace = true, features = ["3d", "ui", "jpeg"] }

@@ -1,0 +1,22 @@
+[package]
+name = "rooms"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+protocol.workspace = true
+content.workspace = true
+net.workspace = true
+grid.workspace = true
+build.workspace = true
+nav.workspace = true
+bevy.workspace = true
+bevy_replicon.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+ron.workspace = true

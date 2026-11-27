@@ -1,0 +1,11 @@
+(
+    id: "stairs",
+    category: "structures",
+    bounds: (min: (-0.5, 0.0, -2.0), max: (0.5, 3.93, 2.0)),
+    sockets: {
+        "bottom": (translation: (0.0, 0.0, 2.5), yaw: 3.1416),
+        "top": (translation: (0.0, 3.0, -2.5), yaw: 3.1416),
+    },
+    animations: [],
+    triangles: 4352,
+)

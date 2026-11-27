@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "tools/*"]
+default-members = ["crates/game"]
 
 [workspace.package]
 version = "0.1.0"
@@ -23,6 +24,8 @@ bevy_replicon_renet = "0.21"
 serde = { version = "1", features = ["derive"] }
 ron = "0.12"
 clap = { version = "4", features = ["derive"] }
+# Seeded random numbers for the simulation, so runs repeat.
+fastrand = "2"
 
 # Shared vocabulary.
 protocol = { path = "crates/protocol" }
@@ -32,6 +35,15 @@ net = { path = "crates/net" }
 clock = { path = "crates/clock" }
 grid = { path = "crates/grid" }
 build = { path = "crates/build" }
+nav = { path = "crates/nav" }
+fields = { path = "crates/fields" }
+jobs = { path = "crates/jobs" }
+grime = { path = "crates/grime" }
+wear = { path = "crates/wear" }
+pests = { path = "crates/pests" }
+profile = { path = "crates/profile" }
+research = { path = "crates/research" }
+rooms = { path = "crates/rooms" }
 peons = { path = "crates/peons" }
 ships = { path = "crates/ships" }
 economy = { path = "crates/economy" }

@@ -26,6 +26,8 @@ use protocol::defs::GameData;
 use protocol::site::Site;
 use serde::{Deserialize, Serialize};
 
+pub mod save;
+
 #[derive(Default)]
 pub struct GridPlugin {
     /// The map to play on. The first entry of `maps.ron` when `None`.

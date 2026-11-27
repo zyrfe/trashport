@@ -1,0 +1,8 @@
+(
+    id: "arcade_cabinet",
+    category: "props",
+    bounds: (min: (-0.342, 0.0, -0.3), max: (0.345, 1.84, 0.4885)),
+    sockets: { "use": (translation: (0.0, 0.0, 0.8), yaw: 3.1416) },
+    animations: [],
+    triangles: 1596,
+)

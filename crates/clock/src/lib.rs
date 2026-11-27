@@ -32,6 +32,48 @@ pub enum SimSet {
     Late,
 }
 
+/// A fixed order for the area crates' work inside [`SimSet::Main`] and
+/// [`SimSet::Late`], so a tick runs every system in the same order every
+/// time and runs with the same seed repeat tick for tick.
+///
+/// The area crates do not know one another (wear and pests cannot name the
+/// economy's or the peons' sets), so they order themselves against these
+/// shared steps instead. Systems in one step that touch the same data must
+/// still be ordered by their own crates, or by a crate that knows both.
+///
+/// | Step | In | Holds |
+/// |---|---|---|
+/// | [`Trade`](SimStep::Trade) | Main | Payroll, deliveries and orders, ships, everyone who walks |
+/// | [`Upkeep`](SimStep::Upkeep) | Main, after `Trade` | What the tick's use did: wear, pests |
+/// | [`Books`](SimStep::Books) | Late | The economy's books, grime and litter, the job board's messages |
+/// | [`Standing`](SimStep::Standing) | Late, after `Books` | Reputation and class, research |
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SimStep {
+    Trade,
+    Upkeep,
+    Books,
+    Standing,
+}
+
+/// The order in which the server applies the commands clients sent this
+/// frame, in [`Update`]: one area after another, so two players' commands
+/// in one frame (a hire and a build that both want the last credits) are
+/// always applied the same way round. Commands of one area keep the order
+/// they arrived in. Room commands are applied later, in `PostUpdate`.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CommandStep {
+    /// Game speed.
+    Speed,
+    /// Building and bulldozing.
+    Build,
+    /// Prices, orders and the landing fee.
+    Economy,
+    /// Hiring, firing and assigning staff.
+    Staff,
+    /// Research funding and projects.
+    Research,
+}
+
 pub struct ClockPlugin;
 
 impl Plugin for ClockPlugin {
@@ -43,6 +85,28 @@ impl Plugin for ClockPlugin {
                     .chain()
                     .run_if(is_server),
             )
+            .configure_sets(
+                FixedUpdate,
+                (
+                    (SimStep::Trade, SimStep::Upkeep)
+                        .chain()
+                        .in_set(SimSet::Main),
+                    (SimStep::Books, SimStep::Standing)
+                        .chain()
+                        .in_set(SimSet::Late),
+                ),
+            )
+            .configure_sets(
+                Update,
+                (
+                    CommandStep::Speed,
+                    CommandStep::Build,
+                    CommandStep::Economy,
+                    CommandStep::Staff,
+                    CommandStep::Research,
+                )
+                    .chain(),
+            )
             .replicate_resource::<GameClock>()
             .replicate::<SpeedRequest>()
             .add_client_message::<SetSpeed>(Channel::Ordered)
@@ -53,6 +117,7 @@ impl Plugin for ClockPlugin {
                 Update,
                 (receive_speed_requests, apply_speed)
                     .chain()
+                    .in_set(CommandStep::Speed)
                     .run_if(is_server),
             );
     }

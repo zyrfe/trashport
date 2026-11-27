@@ -1,15 +1,40 @@
-//! Drawing the replicated world: floors and walls meshed per chunk, placed
-//! objects (models with placeholder fallback), and the desert around them.
+//! Drawing the replicated world: floors and walls meshed per chunk (with the
+//! `wall_post` model merged in at corners, ends and junctions), placed
+//! objects (models with placeholder fallback), [`peons`] (animated
+//! characters glided between position updates), [`ships`] (landing and
+//! lifting off from their phase ticks), [`labels`] over them (thought
+//! bubbles, sold-out markers), and the desert around them.
 //!
 //! To draw a new kind of replicated entity, add an observer on
 //! `On<Add<YourComponent>>` that inserts a `Transform`, `Visibility` and
 //! [`camera::LevelMember`], then calls [`ModelSpawner::attach`] for the model
-//! or its placeholder, as [`objects`] does for `PlacedObject`. The server
-//! never runs this crate, so the observer only sees replicated entities.
+//! or its placeholder, as [`objects`] does for `PlacedObject`. For an
+//! animated character use [`ModelSpawner::attach_character`] and keep a
+//! [`Gait`] up to date. Add a [`Pickable3d`] so the Select tool can pick it.
+//! The server never runs this crate, so the observer only sees replicated
+//! entities. Animate anything timed by ticks against [`SmoothTick`], not
+//! `GameClock` directly, so it moves every frame.
 
+pub mod batch;
+pub mod characters;
+pub mod clock;
 pub mod environment;
+pub mod hats;
+pub mod labels;
+pub mod litter;
 pub mod mesh;
+pub mod mess;
 pub mod objects;
+pub mod occlusion;
+pub mod parts;
+pub mod peons;
+pub mod pests;
+pub mod picking;
+pub mod rooms;
+pub mod ships;
+pub mod sidecars;
+pub mod stairs;
+pub mod surface;
 
 use std::collections::{HashMap, HashSet};
 
@@ -19,29 +44,127 @@ use grid::{ChunkChanged, Grid};
 use protocol::coords::{ChunkKey, WALL_HEIGHT};
 use protocol::defs::GameData;
 
+pub use characters::{CharacterLibrary, CharacterRig, Gait};
+pub use clock::SmoothTick;
+pub use labels::{WorldAnchor, font, ui_font_source};
 pub use objects::{
     ModelAssets, ModelScene, ModelSpawner, ModelVisual, placeholder_color, placeholder_height,
 };
+pub use parts::{ModelPart, ModelParts};
+pub use peons::PeonVisual;
+pub use picking::{PickKind, Pickable3d};
+pub use ships::{ShipPose, ShipVisual, ship_pose};
 
 pub struct ViewPlugin;
 
 impl Plugin for ViewPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<ModelAssets>()
+        bevy::asset::embedded_asset!(app, "shaders/surface.wesl");
+        bevy::asset::embedded_asset!(app, "shaders/cut.wesl");
+        bevy::asset::embedded_asset!(app, "shaders/cut_prepass.wesl");
+        app.add_plugins((
+            MaterialPlugin::<surface::SurfaceMaterial>::default(),
+            MaterialPlugin::<stairs::CutMaterial>::default(),
+        ))
+        .init_resource::<stairs::CutMaterials>()
+        .add_observer(stairs::mark_stairs)
+        .add_observer(surface::mark_grime_surfaces)
+            .init_resource::<ModelAssets>()
             .init_resource::<ChunkVisuals>()
+            .init_resource::<batch::ModelTemplates>()
+            .init_resource::<surface::Surfaces>()
+            .init_resource::<surface::TileOverlay>()
+            .init_resource::<litter::LitterVisuals>()
+            .init_resource::<mess::StaffBadges>()
+            .init_resource::<mess::ObjectMarkers>()
+            .init_resource::<mess::MessEffects>()
             .init_resource::<WallDisplay>()
+            .init_resource::<CharacterLibrary>()
+            .init_resource::<ModelParts>()
+            .init_resource::<SmoothTick>()
+            .init_resource::<sidecars::Sidecars>()
+            .init_resource::<ships::ShipEffects>()
+            .init_resource::<labels::Bubbles>()
+            .init_resource::<labels::StockMarkers>()
+            .init_resource::<peons::PassengerRing>()
+            .init_resource::<rooms::RoomHighlight>()
+            .init_resource::<rooms::RoomLabels>()
             .add_observer(objects::add_object_visual)
+            .add_observer(peons::add_peon_visual)
+            .add_observer(ships::add_ship_visual)
+            .add_observer(pests::add_nest_visual)
+            .add_observer(characters::mark_instance_ready)
             .add_systems(Startup, (environment::setup_lighting, setup_materials))
             .add_systems(
                 Update,
                 (
+                    clock::advance_smooth_tick.in_set(ViewSystems::Clock),
                     environment::add_haze,
-                    environment::build_terrain,
+                    (surface::setup_surfaces, environment::build_terrain).chain(),
+                    surface::apply_overlay_flag.after(surface::setup_surfaces),
+                    surface::update_field_textures.after(surface::setup_surfaces),
+                    (rooms::update_room_textures, rooms::apply_room_highlight)
+                        .after(surface::setup_surfaces),
+                    litter::update_litter.after(parts::extract_parts),
                     toggle_low_walls,
-                    remesh_chunks,
+                    remesh_chunks
+                        .after(surface::setup_surfaces)
+                        .after(parts::extract_parts),
+                    parts::extract_parts,
+                    pests::update_nests,
+                    (
+                        stairs::update_stair_sides,
+                        stairs::update_cut_height,
+                        stairs::swap_cut_materials,
+                    )
+                        .chain(),
+                    surface::swap_surface_materials.after(surface::setup_surfaces),
+                    (peons::move_peons, ships::fly_ships, pests::move_critters)
+                        .in_set(ViewSystems::Motion),
+                    (
+                        labels::update_thought_bubbles,
+                        labels::update_stock_markers,
+                        mess::update_staff_badges,
+                        mess::update_object_markers,
+                        mess::animate_breakdowns,
+                        rooms::update_room_labels,
+                        labels::place_anchors,
+                    )
+                        .chain()
+                        .after(ViewSystems::Animate)
+                        .after(camera::CameraSystems),
+                    (
+                        characters::build_graphs,
+                        characters::link_rigs,
+                        hats::attach_hats,
+                        characters::drive_rigs,
+                        mess::sway_working_staff,
+                    )
+                        .chain()
+                        .in_set(ViewSystems::Animate),
                 ),
+            )
+            .configure_sets(
+                Update,
+                (
+                    ViewSystems::Clock,
+                    ViewSystems::Motion,
+                    ViewSystems::Animate,
+                )
+                    .chain(),
             );
     }
+}
+
+/// Ordering of the view's per-frame work.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ViewSystems {
+    /// Advances [`SmoothTick`].
+    Clock,
+    /// Moves drawn entities: peons, ships.
+    Motion,
+    /// Drives character animation from the motion just computed.
+    Animate,
 }
 
 /// How walls are drawn.
@@ -72,20 +195,42 @@ fn setup_materials(mut commands: Commands, mut materials: ResMut<Assets<Standard
 
 /// The floor and wall entities of each chunk.
 #[derive(Resource, Default)]
-pub struct ChunkVisuals(HashMap<ChunkKey, ChunkVisual>);
+pub struct ChunkVisuals {
+    chunks: HashMap<ChunkKey, ChunkVisual>,
+    /// Chunks waiting to be meshed until the surfaces exist.
+    pending: HashSet<ChunkKey>,
+}
 
+#[derive(Default)]
 struct ChunkVisual {
     floor: Option<Entity>,
     walls: Option<Entity>,
+    /// Parent of the merged wall panel and post meshes.
+    models: Option<Entity>,
+}
+
+/// The model drawn at wall corners, ends and junctions.
+pub const WALL_POST_MODEL: &str = "models/structures/wall_post.glb";
+/// Corrugated metal with a stripe, one tile long.
+pub const WALL_PANEL_MODEL: &str = "models/structures/wall_panel.glb";
+
+/// The model a wall type is drawn with, from its `model` in `walls.ron`, if
+/// any: the corrugated panel, the doorway's frame. Other types are plain
+/// slabs in the type's colour.
+pub fn wall_model(def: &protocol::defs::WallDef) -> Option<String> {
+    def.model
+        .as_ref()
+        .map(|model| format!("models/structures/{model}.glb"))
 }
 
 fn toggle_low_walls(
     keys: Res<ButtonInput<KeyCode>>,
+    captured: Res<camera::KeyboardCaptured>,
     mut display: ResMut<WallDisplay>,
     grid: Res<Grid>,
     mut changed: MessageWriter<ChunkChanged>,
 ) {
-    if keys.just_pressed(KeyCode::KeyV) {
+    if keys.just_pressed(KeyCode::KeyV) && !captured.0 {
         display.low = !display.low;
         for (key, _) in grid.chunks() {
             changed.write(ChunkChanged(key));
@@ -94,7 +239,9 @@ fn toggle_low_walls(
 }
 
 /// Rebuilds the meshes of changed chunks and their neighbours, whose corner
-/// posts can depend on them.
+/// posts can depend on them. Wall panels and posts use their models, merged
+/// into one mesh per material per chunk, once the models have loaded; until
+/// then walls are plain slabs.
 fn remesh_chunks(
     mut commands: Commands,
     mut changed: MessageReader<ChunkChanged>,
@@ -102,10 +249,42 @@ fn remesh_chunks(
     data: Res<GameData>,
     display: Res<WallDisplay>,
     material: Res<GridMaterial>,
+    surfaces: Res<surface::Surfaces>,
+    root: Res<content::AssetsRoot>,
+    asset_server: Res<AssetServer>,
+    mut parts: ResMut<ModelParts>,
+    mut templates: ResMut<batch::ModelTemplates>,
     mut visuals: ResMut<ChunkVisuals>,
     mut meshes: ResMut<Assets<Mesh>>,
+    mut seen_generation: Local<Option<u32>>,
+    mut files: Local<HashMap<String, bool>>,
 ) {
-    let mut dirty = HashSet::new();
+    let mut template = |path: &str| {
+        let exists = *files
+            .entry(path.to_owned())
+            .or_insert_with(|| root.join(path).is_file());
+        if !exists {
+            return None;
+        }
+        templates
+            .get_or_load(&mut parts, &asset_server, &meshes, path)
+            .filter(|t| !t.is_empty())
+    };
+    let post = template(WALL_POST_MODEL);
+    // Each wall type's model, by wall id.
+    let panels: HashMap<protocol::build::WallId, std::sync::Arc<batch::ModelTemplate>> = data
+        .wall_ids()
+        .filter_map(|id| {
+            let path = data.wall(id).and_then(wall_model)?;
+            Some((id, template(&path)?))
+        })
+        .collect();
+    let visuals = &mut *visuals;
+    // When a model arrives, redraw every chunk with it.
+    if *seen_generation != Some(parts.generation) {
+        *seen_generation = Some(parts.generation);
+        visuals.pending.extend(visuals.chunks.keys().copied());
+    }
     for ChunkChanged(key) in changed.read() {
         for (dx, dz) in [
             (0, 0),
@@ -119,32 +298,62 @@ fn remesh_chunks(
             (-1, 1),
         ] {
             let neighbour = key.offset(dx, dz);
-            if grid.chunk(neighbour).is_some() || visuals.0.contains_key(&neighbour) {
-                dirty.insert(neighbour);
+            if grid.chunk(neighbour).is_some() || visuals.chunks.contains_key(&neighbour) {
+                visuals.pending.insert(neighbour);
             }
         }
     }
-    for key in dirty {
+    if !surfaces.ready() || visuals.pending.is_empty() {
+        return;
+    }
+    let has_model = |wall: protocol::build::WallId| panels.contains_key(&wall);
+    let height = display.height();
+    for key in std::mem::take(&mut visuals.pending) {
         let floor = mesh::floor_mesh(&grid, &data, key);
-        let walls = mesh::wall_mesh(&grid, &data, key, display.height());
-        let visual = visuals.0.entry(key).or_insert(ChunkVisual {
-            floor: None,
-            walls: None,
-        });
-        for (slot, built) in [(&mut visual.floor, floor), (&mut visual.walls, walls)] {
-            if built.is_empty() {
-                if let Some(entity) = slot.take() {
-                    commands.entity(entity).despawn();
-                }
-                continue;
+        let layout = mesh::wall_layout(&grid, &data, key, height, post.is_some(), &has_model);
+        let visual = visuals.chunks.entry(key).or_default();
+        // Floors, in the level's surface material.
+        if floor.is_empty() {
+            if let Some(entity) = visual.floor.take() {
+                commands.entity(entity).despawn();
             }
-            let handle = meshes.add(built.build());
-            match slot {
+        } else {
+            let handle = meshes.add(floor.build());
+            match visual.floor {
                 Some(entity) => {
-                    commands.entity(*entity).insert(Mesh3d(handle));
+                    commands.entity(entity).insert(Mesh3d(handle));
                 }
                 None => {
-                    *slot = Some(
+                    let Some(floor_material) = surfaces.floor(key.level) else {
+                        continue;
+                    };
+                    visual.floor = Some(
+                        commands
+                            .spawn((
+                                Mesh3d(handle),
+                                MeshMaterial3d(floor_material),
+                                Transform::IDENTITY,
+                                Visibility::default(),
+                                LevelMember(key.level),
+                            ))
+                            .id(),
+                    );
+                }
+            }
+        }
+        // Plain slab walls and fillers.
+        if layout.slabs.is_empty() {
+            if let Some(entity) = visual.walls.take() {
+                commands.entity(entity).despawn();
+            }
+        } else {
+            let handle = meshes.add(layout.slabs.build());
+            match visual.walls {
+                Some(entity) => {
+                    commands.entity(entity).insert(Mesh3d(handle));
+                }
+                None => {
+                    visual.walls = Some(
                         commands
                             .spawn((
                                 Mesh3d(handle),
@@ -157,6 +366,41 @@ fn remesh_chunks(
                     );
                 }
             }
+        }
+        // Panels and posts, merged.
+        if let Some(entity) = visual.models.take() {
+            commands.entity(entity).despawn();
+        }
+        let mut batch = batch::Batcher::default();
+        if let Some(post) = &post {
+            // The model is a full-height post; squash it for low walls.
+            let scale = Vec3::new(1.0, height / WALL_HEIGHT, 1.0);
+            for at in &layout.posts {
+                batch.add(post, &Transform::from_translation(*at).with_scale(scale));
+            }
+        }
+        for (edge, wall) in &layout.panels {
+            if let Some(panel) = panels.get(wall) {
+                batch.add(panel, &mesh::panel_transform(*edge, height));
+            }
+        }
+        if !batch.is_empty() {
+            let parent = commands
+                .spawn((
+                    Transform::IDENTITY,
+                    Visibility::default(),
+                    LevelMember(key.level),
+                ))
+                .id();
+            for (mesh, material) in batch.finish() {
+                commands.spawn((
+                    Mesh3d(meshes.add(mesh)),
+                    MeshMaterial3d(material),
+                    Transform::IDENTITY,
+                    ChildOf(parent),
+                ));
+            }
+            visual.models = Some(parent);
         }
     }
 }

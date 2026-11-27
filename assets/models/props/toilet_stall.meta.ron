@@ -1,0 +1,8 @@
+(
+    id: "toilet_stall",
+    category: "props",
+    bounds: (min: (-0.48, 0.0, -0.5), max: (0.5, 2.0892, 0.494)),
+    sockets: { "use": (translation: (0.0, 0.0, 0.75), yaw: 3.1416) },
+    animations: [],
+    triangles: 3686,
+)
