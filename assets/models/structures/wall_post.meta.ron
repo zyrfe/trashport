@@ -1,0 +1,8 @@
+(
+    id: "wall_post",
+    category: "structures",
+    bounds: (min: (-0.125, 0.0, -0.125), max: (0.125, 3.002, 0.125)),
+    sockets: {},
+    animations: [],
+    triangles: 1032,
+)

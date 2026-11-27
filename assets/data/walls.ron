@@ -1,0 +1,10 @@
+// Wall types. The grid stores each edge's wall as its 1-based position in
+// this list (0 means no wall), so append new types at the end.
+//
+// color: sRGB for the generated wall mesh
+// cost:  per edge
+[
+    (id: "corrugated", name: "Corrugated Panel", color: (214, 196, 160), cost: 40),
+    (id: "rust", name: "Rusty Sheet", color: (176, 104, 72), cost: 30),
+    (id: "plaster", name: "Plaster", color: (232, 226, 214), cost: 55),
+]

@@ -1,0 +1,8 @@
+(
+    id: "toad",
+    category: "characters",
+    bounds: (min: (-0.4922, 0.0, -0.3371), max: (0.4922, 1.2997, 0.344)),
+    sockets: {},
+    animations: ["Idle", "Walk"],
+    triangles: 7628,
+)

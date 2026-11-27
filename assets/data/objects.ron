@@ -1,0 +1,74 @@
+// Placeable objects. Loaded by server and client at startup.
+//
+// id:              stable id, used in commands and save files
+// name:            display name
+// category:        props | structures | ships | characters; also the folder
+//                  under assets/models/ and assets/blend/
+// model:           optional model id; defaults to id. The client loads
+//                  assets/models/<category>/<model>.glb, or draws a
+//                  placeholder box if it is missing.
+// footprint:       (w, d) in tiles; w along X, d along Z, front facing +Z
+// blocks_movement: whether agents walk around it (default true)
+// cost:            build cost in credits
+// layer:           standard (default) or ground. Objects only collide with
+//                  objects on the same layer, so lights can stand on a pad.
+[
+    (
+        id: "drink_cabinet",
+        name: "Drink Cabinet",
+        category: props,
+        footprint: (1, 1),
+        cost: 450,
+    ),
+    (
+        id: "food_cabinet",
+        name: "Food Cabinet",
+        category: props,
+        footprint: (2, 1),
+        cost: 700,
+    ),
+    (
+        id: "fuel_pump",
+        name: "Fuel Pump",
+        category: props,
+        footprint: (1, 1),
+        cost: 900,
+    ),
+    (
+        id: "fuel_tank",
+        name: "Fuel Tank",
+        category: props,
+        footprint: (3, 2),
+        cost: 2500,
+    ),
+    (
+        id: "trash_bin",
+        name: "Trash Bin",
+        category: props,
+        footprint: (1, 1),
+        cost: 60,
+    ),
+    (
+        id: "pad_light",
+        name: "Pad Light",
+        category: props,
+        footprint: (1, 1),
+        cost: 120,
+    ),
+    (
+        id: "bench",
+        name: "Bench",
+        category: props,
+        footprint: (2, 1),
+        cost: 150,
+    ),
+    (
+        id: "landing_pad",
+        name: "Landing Pad",
+        category: structures,
+        footprint: (12, 12),
+        blocks_movement: false,
+        cost: 8000,
+        layer: ground,
+    ),
+]

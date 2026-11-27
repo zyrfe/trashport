@@ -1,0 +1,8 @@
+(
+    id: "axolotl",
+    category: "characters",
+    bounds: (min: (-0.4515, -0.001, -0.4524), max: (0.4515, 1.5753, 0.2676)),
+    sockets: {},
+    animations: ["Idle", "Walk"],
+    triangles: 7796,
+)

@@ -1,0 +1,11 @@
+// Floor types. The grid stores each tile's floor as its 1-based position in
+// this list (0 means no floor), so append new types at the end.
+//
+// color: sRGB for the generated floor mesh
+// cost:  per tile
+[
+    (id: "concrete", name: "Concrete", color: (176, 168, 156), cost: 10),
+    (id: "tiles", name: "Tiles", color: (205, 196, 178), cost: 25),
+    (id: "metal", name: "Metal Plate", color: (128, 134, 140), cost: 30),
+    (id: "linoleum", name: "Teal Lino", color: (96, 160, 150), cost: 20),
+]

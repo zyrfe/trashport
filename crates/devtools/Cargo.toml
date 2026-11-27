@@ -1,0 +1,17 @@
+[package]
+name = "devtools"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+protocol.workspace = true
+net.workspace = true
+grid.workspace = true
+camera.workspace = true
+view.workspace = true
+bevy = { workspace = true, features = ["3d", "ui", "jpeg"] }
+bevy_replicon.workspace = true

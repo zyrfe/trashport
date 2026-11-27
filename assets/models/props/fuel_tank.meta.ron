@@ -1,0 +1,8 @@
+(
+    id: "fuel_tank",
+    category: "props",
+    bounds: (min: (-1.4729, 0.0, -0.778), max: (1.4729, 2.2426, 0.945)),
+    sockets: {},
+    animations: [],
+    triangles: 4840,
+)

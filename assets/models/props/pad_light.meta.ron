@@ -1,0 +1,8 @@
+(
+    id: "pad_light",
+    category: "props",
+    bounds: (min: (-0.21, 0.0, -0.21), max: (0.21, 0.93, 0.21)),
+    sockets: {},
+    animations: [],
+    triangles: 1168,
+)

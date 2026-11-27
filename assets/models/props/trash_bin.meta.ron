@@ -1,0 +1,8 @@
+(
+    id: "trash_bin",
+    category: "props",
+    bounds: (min: (-0.3435, 0.0, -0.2661), max: (0.4252, 0.9771, 0.3427)),
+    sockets: { "use": (translation: (0.0, 0.0, 0.7), yaw: 3.1416) },
+    animations: [],
+    triangles: 1998,
+)

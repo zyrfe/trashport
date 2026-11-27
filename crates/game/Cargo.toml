@@ -1,0 +1,19 @@
+[package]
+name = "game"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+sim.workspace = true
+client.workspace = true
+server.workspace = true
+devtools.workspace = true
+bevy = { workspace = true, features = ["3d", "ui", "jpeg"] }
+clap.workspace = true
+
+[build-dependencies]
+assetpipe.workspace = true

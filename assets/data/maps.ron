@@ -1,0 +1,21 @@
+// Site types, chosen when a game is created. The first entry is the default.
+//
+// size:        buildable area in tiles, (x, z)
+// levels:      building levels including the ground
+// start_focus: where cameras look first, in tiles (x, z)
+[
+    (
+        id: "dusty_flats",
+        name: "Dusty Flats",
+        size: (192, 192),
+        levels: 3,
+        start_focus: (87.0, 82.0),
+    ),
+    (
+        id: "backwater_strip",
+        name: "Backwater Strip",
+        size: (96, 64),
+        levels: 2,
+        start_focus: (48.0, 32.0),
+    ),
+]

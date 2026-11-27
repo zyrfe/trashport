@@ -1,0 +1,15 @@
+[package]
+name = "client"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+camera.workspace = true
+view.workspace = true
+buildtools.workspace = true
+ui.workspace = true
+bevy = { workspace = true, features = ["3d", "ui", "jpeg"] }

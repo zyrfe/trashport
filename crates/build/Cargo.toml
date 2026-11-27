@@ -1,0 +1,16 @@
+[package]
+name = "build"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+protocol.workspace = true
+net.workspace = true
+grid.workspace = true
+bevy.workspace = true
+bevy_replicon.workspace = true
+serde.workspace = true

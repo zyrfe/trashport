@@ -1,0 +1,11 @@
+(
+    id: "shuttle_small",
+    category: "ships",
+    bounds: (min: (-3.4789, 0.0, -4.46), max: (3.0074, 4.2136, 4.87)),
+    sockets: {
+        "fuel": (translation: (1.58, 1.42, -0.95), yaw: 1.5708),
+        "ramp": (translation: (-3.48, 0.0, -0.6), yaw: -1.5708),
+    },
+    animations: [],
+    triangles: 13229,
+)

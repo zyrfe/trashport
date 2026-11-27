@@ -1,0 +1,8 @@
+(
+    id: "food_cabinet",
+    category: "props",
+    bounds: (min: (-0.98, 0.0, -0.43), max: (0.98, 1.42, 0.45)),
+    sockets: { "use": (translation: (0.0, 0.0, 0.8), yaw: 3.1416) },
+    animations: [],
+    triangles: 4822,
+)

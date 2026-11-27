@@ -1,0 +1,24 @@
+[package]
+name = "sim"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+protocol.workspace = true
+content.workspace = true
+net.workspace = true
+clock.workspace = true
+grid.workspace = true
+build.workspace = true
+peons.workspace = true
+ships.workspace = true
+economy.workspace = true
+bevy.workspace = true
+
+[dev-dependencies]
+bevy_replicon.workspace = true
+bevy_replicon_renet.workspace = true

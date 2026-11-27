@@ -1,0 +1,42 @@
+//! The headless simulation, as one plugin group of the headless area crates.
+//!
+//! Every app adds this group: the dedicated server, the game's in-process
+//! server, and every client. That keeps replicon's registrations identical on
+//! both ends. [`net::Role`] decides whether the authoritative systems run.
+//!
+//! Configure it by replacing plugins:
+//!
+//! ```ignore
+//! app.add_plugins(SimPlugins.set(NetPlugin { mode: NetMode::Host { port: 7777 } }));
+//! ```
+
+use bevy::app::{PluginGroup, PluginGroupBuilder};
+
+pub use build;
+pub use clock;
+pub use content;
+pub use economy;
+pub use grid;
+pub use net;
+pub use peons;
+pub use protocol;
+pub use ships;
+
+/// The headless area plugins, in registration order. `ContentPlugin` comes
+/// first because others read [`protocol::defs::GameData`] while building, and
+/// `NetPlugin` second because it adds replicon, which the rest register with.
+pub struct SimPlugins;
+
+impl PluginGroup for SimPlugins {
+    fn build(self) -> PluginGroupBuilder {
+        PluginGroupBuilder::start::<Self>()
+            .add(content::ContentPlugin::default())
+            .add(net::NetPlugin::default())
+            .add(clock::ClockPlugin)
+            .add(grid::GridPlugin::default())
+            .add(build::BuildPlugin)
+            .add(peons::PeonsPlugin)
+            .add(ships::ShipsPlugin)
+            .add(economy::EconomyPlugin)
+    }
+}

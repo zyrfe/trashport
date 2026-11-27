@@ -1,0 +1,60 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "tools/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+# Headless crates only get the features they need, so `cargo build -p server`
+# compiles with no rendering or windowing. Client crates add rendering features
+# on top in their own manifests.
+bevy = { version = "0.20.1", default-features = false, features = [
+    "std",
+    "multi_threaded",
+    "async_executor",
+    "bevy_state",
+    "bevy_log",
+] }
+bevy_replicon = { version = "0.45", default-features = false, features = ["client", "server"] }
+bevy_replicon_renet = "0.21"
+serde = { version = "1", features = ["derive"] }
+ron = "0.12"
+clap = { version = "4", features = ["derive"] }
+
+# Shared vocabulary.
+protocol = { path = "crates/protocol" }
+# Headless area crates.
+content = { path = "crates/content" }
+net = { path = "crates/net" }
+clock = { path = "crates/clock" }
+grid = { path = "crates/grid" }
+build = { path = "crates/build" }
+peons = { path = "crates/peons" }
+ships = { path = "crates/ships" }
+economy = { path = "crates/economy" }
+# Client area crates.
+camera = { path = "crates/camera" }
+view = { path = "crates/view" }
+buildtools = { path = "crates/buildtools" }
+ui = { path = "crates/ui" }
+devtools = { path = "crates/devtools" }
+# Plugin groups and binaries.
+sim = { path = "crates/sim" }
+client = { path = "crates/client" }
+server = { path = "crates/server" }
+# Blender integration, run from the game's build script.
+assetpipe = { path = "tools/assetpipe" }
+
+[workspace.lints.clippy]
+too_many_arguments = "allow"
+type_complexity = "allow"
+
+# Bevy is slow unoptimized. Keep our code quick to compile and dependencies fast.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3

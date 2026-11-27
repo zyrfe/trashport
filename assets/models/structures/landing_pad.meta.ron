@@ -1,0 +1,12 @@
+(
+    id: "landing_pad",
+    category: "structures",
+    bounds: (min: (-5.9974, 0.0, -5.9974), max: (5.9974, 0.225, 5.9974)),
+    sockets: {
+        "fuel": (translation: (5.55, 0.15, -2.4), yaw: 1.5708),
+        "ramp": (translation: (-3.48, 0.15, -0.6), yaw: -1.5708),
+        "ship": (translation: (0.0, 0.15, 0.0), yaw: 0.0),
+    },
+    animations: [],
+    triangles: 4340,
+)
