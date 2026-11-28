@@ -14,6 +14,8 @@ clock.workspace = true
 grid.workspace = true
 build.workspace = true
 bevy.workspace = true
+serde.workspace = true
+save.workspace = true
 
 [dev-dependencies]
 bevy_replicon.workspace = true

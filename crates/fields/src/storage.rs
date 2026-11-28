@@ -315,6 +315,17 @@ impl Fields {
         self.layer(kind).get(&key)
     }
 
+    /// Puts a whole chunk in place, as a change: for loading a save.
+    pub(crate) fn load_chunk(&mut self, kind: FieldKind, key: ChunkKey, chunk: FieldChunk) {
+        if chunk.is_empty() {
+            return;
+        }
+        self.layers[kind.index()].insert(key, chunk);
+        self.touched.insert((kind, key));
+        self.unsent.insert((kind, key));
+        self.stamp(kind, key);
+    }
+
     /// The stored chunks of a field, in no particular order.
     pub fn chunks(&self, kind: FieldKind) -> impl Iterator<Item = (ChunkKey, &FieldChunk)> {
         self.layer(kind).iter().map(|(key, chunk)| (*key, chunk))

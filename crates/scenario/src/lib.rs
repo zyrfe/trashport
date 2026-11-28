@@ -32,6 +32,7 @@
 //! [`StartCondition`]: protocol::scenario::StartCondition
 
 pub mod apply;
+mod save;
 
 use bevy::prelude::*;
 use bevy_replicon::prelude::*;
@@ -106,10 +107,14 @@ impl Plugin for ScenarioPlugin {
         if !app.world().contains_resource::<StartingScenario>() {
             app.init_resource::<StartingScenario>();
         }
+        ::save::SaveAppExt::add_save_section::<save::ScenarioSection>(app);
         app.replicate_resource::<ScenarioInfo>()
             .add_systems(
                 PostStartup,
-                open_scenario.in_set(ScenarioSystems).run_if(is_server),
+                open_scenario
+                    .in_set(ScenarioSystems)
+                    .after(::save::LoadSystems)
+                    .run_if(is_server),
             )
             .add_systems(
                 Update,

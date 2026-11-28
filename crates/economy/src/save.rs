@@ -1,0 +1,105 @@
+//! The economy's save section: the wallet, the ledger, the port settings,
+//! every object's stock (orders on their way included), every room's
+//! books, who has been counted as a customer today, and room wages not yet
+//! booked.
+
+use ::save::{SaveEntities, Section, get, put, replace};
+use bevy::prelude::*;
+use protocol::economy::{Ledger, PortSettings, RoomLedger, Stock, Wallet};
+use protocol::rooms::RoomId;
+use protocol::save::Ent;
+use serde::{Deserialize, Serialize};
+
+use crate::room_books::{Served, WagesOwed};
+
+#[derive(Serialize, Deserialize)]
+struct Saved<T> {
+    #[serde(with = "protocol::entity_serde")]
+    entity: Entity,
+    value: T,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct EconomySection {
+    wallet: Option<Wallet>,
+    ledger: Option<Ledger>,
+    settings: Option<PortSettings>,
+    /// Objects with stock. Objects that had none have none after the load.
+    stocks: Vec<Saved<Stock>>,
+    room_ledgers: Vec<Saved<RoomLedger>>,
+    served_day: u64,
+    served: Vec<(RoomId, Ent)>,
+    wages_owed: Vec<(RoomId, f64)>,
+}
+
+fn all<C: Component + Clone>(world: &mut World) -> Vec<Saved<C>> {
+    ::save::entities_with::<C>(world)
+        .into_iter()
+        .filter_map(|entity| {
+            Some(Saved {
+                entity,
+                value: get(world, entity)?,
+            })
+        })
+        .collect()
+}
+
+impl Section for EconomySection {
+    const NAME: &'static str = "economy";
+
+    fn capture(world: &mut World, _: &mut SaveEntities) -> Self {
+        let served = world.resource::<Served>();
+        let served_day = served.day;
+        let mut seen: Vec<(RoomId, Ent)> = served.seen.iter().map(|(r, e)| (*r, Ent(*e))).collect();
+        seen.sort();
+        let mut wages_owed: Vec<(RoomId, f64)> = world
+            .resource::<WagesOwed>()
+            .0
+            .iter()
+            .map(|(r, v)| (*r, *v))
+            .collect();
+        wages_owed.sort_by_key(|(r, _)| *r);
+        Self {
+            wallet: world.get_resource::<Wallet>().cloned(),
+            ledger: world.get_resource::<Ledger>().cloned(),
+            settings: world.get_resource::<PortSettings>().cloned(),
+            stocks: all::<Stock>(world),
+            room_ledgers: all::<RoomLedger>(world),
+            served_day,
+            served: seen,
+            wages_owed,
+        }
+    }
+
+    fn restore(self, world: &mut World) -> Result<(), String> {
+        if let Some(wallet) = self.wallet {
+            replace(world, wallet)?;
+        }
+        if let Some(ledger) = self.ledger {
+            replace(world, ledger)?;
+        }
+        if let Some(settings) = self.settings {
+            replace(world, settings)?;
+        }
+        // Objects given default stock as they were restored and that had
+        // none when saved lose it again.
+        let stocked: std::collections::HashSet<Entity> =
+            self.stocks.iter().map(|s| s.entity).collect();
+        for entity in ::save::entities_with::<Stock>(world) {
+            if !stocked.contains(&entity) {
+                put::<Stock>(world, entity, None);
+            }
+        }
+        for saved in self.stocks {
+            put(world, saved.entity, Some(saved.value));
+        }
+        for saved in self.room_ledgers {
+            put(world, saved.entity, Some(saved.value));
+        }
+        let mut served = world.resource_mut::<Served>();
+        served.day = self.served_day;
+        served.seen = self.served.into_iter().map(|(r, e)| (r, e.0)).collect();
+        world.resource_mut::<WagesOwed>().0 = self.wages_owed.into_iter().collect();
+        Ok(())
+    }
+}

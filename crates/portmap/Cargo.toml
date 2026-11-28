@@ -1,0 +1,12 @@
+[package]
+name = "portmap"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+igd-next.workspace = true
+netdev.workspace = true

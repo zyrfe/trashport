@@ -214,14 +214,14 @@ fn fragment(
     // between them and a ragged edge, matte where filth is greasy, so it
     // reads as old dirt that a mop will not shift.
     let plates = cells(xz * 3.1 + warp * 0.8);
-    let crack = 1.0 - smoothstep(0.02, 0.075, plates.y);
+    let crack = 1.0 - smoothstep(0.03, 0.09, plates.y);
     let ragged = smoothstep(0.25, 0.6, crust_cover + (n1 - 0.5) * 0.7);
     let crust = ragged * strength;
     let flake = hash2(floor(xz * 3.1 + warp * 0.8 + plates.x * 0.01) + vec2<f32>(3.0, 11.0));
-    let crust_color = mix(vec3<f32>(0.33, 0.27, 0.15), vec3<f32>(0.47, 0.40, 0.26), flake)
-        * (0.85 + 0.3 * plates.x);
-    color = mix(color, crust_color, crust * 0.92);
-    color = mix(color, vec3<f32>(0.05, 0.035, 0.02), crust * crack * 0.85);
+    let crust_color = mix(vec3<f32>(0.25, 0.19, 0.08), vec3<f32>(0.40, 0.32, 0.14), flake)
+        * (0.8 + 0.35 * plates.x);
+    color = mix(color, crust_color, crust * 0.94);
+    color = mix(color, vec3<f32>(0.04, 0.025, 0.012), crust * crack * 0.9);
     pbr_input.material.perceptual_roughness = mix(
         pbr_input.material.perceptual_roughness,
         0.97,

@@ -32,7 +32,11 @@ pub struct ScenarioError {
 impl fmt::Display for ScenarioError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.entry.is_empty() {
-            write!(f, "scenarios.ron: scenario `{}`: {}", self.scenario, self.reason)
+            write!(
+                f,
+                "scenarios.ron: scenario `{}`: {}",
+                self.scenario, self.reason
+            )
         } else {
             write!(
                 f,
@@ -58,7 +62,12 @@ pub struct PendingHires {
 pub fn apply_scenario(world: &mut World, id: &str) -> Result<(), ScenarioError> {
     let data = world.resource::<GameData>().clone();
     let Some(def) = data.scenario(id) else {
-        let known: Vec<&str> = data.scenarios.scenarios.iter().map(|s| s.id.as_str()).collect();
+        let known: Vec<&str> = data
+            .scenarios
+            .scenarios
+            .iter()
+            .map(|s| s.id.as_str())
+            .collect();
         return Err(ScenarioError {
             scenario: id.to_owned(),
             entry: String::new(),
@@ -70,10 +79,12 @@ pub fn apply_scenario(world: &mut World, id: &str) -> Result<(), ScenarioError> 
         entry,
         reason,
     };
-    let anchor = anchor(world).ok_or_else(|| error(String::new(), "the site is not ready".into()))?;
+    let anchor =
+        anchor(world).ok_or_else(|| error(String::new(), "the site is not ready".into()))?;
     for (i, step) in def.build.iter().enumerate() {
         let entry = || format!("build step {}, {}", i + 1, describe_build(step));
-        let command = build_command(&data, anchor, step).map_err(|reason| error(entry(), reason))?;
+        let command =
+            build_command(&data, anchor, step).map_err(|reason| error(entry(), reason))?;
         let plan = plan(world, &command).map_err(|reason| error(entry(), reason))?;
         build::apply_plan(world, &plan);
         // The economy gives stock and the wear crate condition to new
@@ -94,9 +105,11 @@ pub fn apply_scenario(world: &mut World, id: &str) -> Result<(), ScenarioError> 
         }
         world.flush();
     }
-    let balance = def
-        .wallet
-        .unwrap_or_else(|| world.get_resource::<Wallet>().map_or(Money::ZERO, |w| w.balance));
+    let balance = def.wallet.unwrap_or_else(|| {
+        world
+            .get_resource::<Wallet>()
+            .map_or(Money::ZERO, |w| w.balance)
+    });
     if let Some(mut wallet) = world.get_resource_mut::<Wallet>() {
         // Enough for the hiring fees, which come back out of the books once
         // the staff are hired.
@@ -152,7 +165,9 @@ pub fn building_cost(data: &GameData, def: &ScenarioDef) -> Money {
     let mut total = 0;
     for step in &def.build {
         total += match step {
-            ScenarioBuild::Floor { floor, from, to, .. } => {
+            ScenarioBuild::Floor {
+                floor, from, to, ..
+            } => {
                 let tiles = ((from.0 - to.0).abs() + 1) * ((from.1 - to.1).abs() + 1);
                 data.floor_id(floor)
                     .and_then(|id| data.floor(id))
@@ -172,7 +187,9 @@ pub fn building_cost(data: &GameData, def: &ScenarioDef) -> Money {
 
 fn describe_build(step: &ScenarioBuild) -> String {
     match step {
-        ScenarioBuild::Floor { floor, from, to, .. } => {
+        ScenarioBuild::Floor {
+            floor, from, to, ..
+        } => {
             format!("Floor `{floor}` from {from:?} to {to:?}")
         }
         ScenarioBuild::Walls { wall, from, to, .. } => {
@@ -241,7 +258,10 @@ pub fn build_command(
             let a = tile_at(anchor, *from, *level);
             let b = tile_at(anchor, *to, *level);
             BuildCommand::PlaceWalls {
-                run: WallRun::between(Vertex::new(a.x, a.z, a.level), Vertex::new(b.x, b.z, b.level)),
+                run: WallRun::between(
+                    Vertex::new(a.x, a.z, a.level),
+                    Vertex::new(b.x, b.z, b.level),
+                ),
                 wall,
             }
         }
@@ -278,7 +298,10 @@ fn plan(world: &World, command: &BuildCommand) -> Result<BuildPlan, String> {
 enum Applied {
     Done,
     /// Staff to hire in the first frame, and what their fees come to.
-    Hire { count: u32, fee: Money },
+    Hire {
+        count: u32,
+        fee: Money,
+    },
 }
 
 /// The object covering a tile, standing objects first.
@@ -321,7 +344,8 @@ fn apply_condition(
             price,
             auto_restock,
         } => {
-            let entity = object_with::<Stock>(world, tile_at(anchor, *at, *level), "sells nothing")?;
+            let entity =
+                object_with::<Stock>(world, tile_at(anchor, *at, *level), "sells nothing")?;
             let def = data
                 .good(good)
                 .ok_or_else(|| format!("no good `{good}` in goods.ron"))?;
@@ -406,12 +430,11 @@ fn apply_condition(
             if *wear > MAX_WEAR {
                 return Err(format!("wear {wear} is above the most, {MAX_WEAR}"));
             }
-            let entity = object_with::<wear::Upkeep>(
-                world,
-                tile_at(anchor, *at, *level),
-                "does not wear",
-            )?;
-            let mut upkeep = world.get_mut::<wear::Upkeep>(entity).expect("checked above");
+            let entity =
+                object_with::<wear::Upkeep>(world, tile_at(anchor, *at, *level), "does not wear")?;
+            let mut upkeep = world
+                .get_mut::<wear::Upkeep>(entity)
+                .expect("checked above");
             upkeep.wear = *wear as f32;
             let shown = wear::rules::shown(upkeep.wear);
             if let Some(mut condition) = world.get_mut::<Condition>(entity) {

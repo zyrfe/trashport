@@ -39,6 +39,7 @@
 //! Tuning values are in [`tuning`].
 
 pub mod room_books;
+mod save;
 pub mod tuning;
 
 use std::ops::Deref;
@@ -47,7 +48,6 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy_replicon::prelude::*;
 use build::{BuildApplied, BuildChange, BuildRequest, ObjectIndex};
-use clock::SimSet;
 use grid::Grid;
 use net::{Role, is_server};
 use protocol::build::PlacedObject;
@@ -67,17 +67,18 @@ pub use room_books::{SaleBooked, SaleRefunded};
 
 pub struct EconomyPlugin;
 
-/// The economy's systems in [`SimSet::Main`]. Runs before ships and peons.
+/// The economy's systems in [`clock::SimSet::Main`]. Runs before ships and peons.
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct EconomySystems;
 
-/// The economy's bookkeeping in [`SimSet::Late`], after every sale and
+/// The economy's bookkeeping in [`clock::SimSet::Late`], after every sale and
 /// every pest of the tick.
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct EconomyBooks;
 
 impl Plugin for EconomyPlugin {
     fn build(&self, app: &mut App) {
+        ::save::SaveAppExt::add_save_section::<save::EconomySection>(app);
         app.replicate::<Stock>()
             .replicate::<RoomLedger>()
             .replicate_resource::<Wallet>()
@@ -91,6 +92,7 @@ impl Plugin for EconomyPlugin {
             .add_message::<StockEaten>()
             .init_resource::<PendingRefund>()
             .init_resource::<room_books::Served>()
+            .init_resource::<room_books::WagesOwed>()
             .add_observer(check_build_funds)
             .add_observer(charge_build)
             .add_observer(stock_placed_object)
@@ -108,13 +110,11 @@ impl Plugin for EconomyPlugin {
             .configure_sets(
                 FixedUpdate,
                 EconomySystems
-                    .in_set(SimSet::Main)
                     .in_set(clock::SimStep::Trade),
             )
             .configure_sets(
                 FixedUpdate,
                 EconomyBooks
-                    .in_set(SimSet::Late)
                     .in_set(clock::SimStep::Books),
             )
             .add_systems(
@@ -209,7 +209,7 @@ pub fn book(ledger: &mut Ledger, entry: impl Fn(&mut LedgerPeriod)) {
 }
 
 /// A completed sale.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Sale {
     pub units: u32,
     /// Paid by the customer.

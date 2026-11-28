@@ -66,6 +66,7 @@
 //! Tuning that is the same for every pest is in [`tuning`].
 
 pub mod rules;
+mod save;
 pub mod tuning;
 
 use std::collections::{BTreeSet, HashMap};
@@ -74,7 +75,6 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy_replicon::prelude::*;
 use build::ObjectIndex;
-use clock::SimSet;
 use fields::Fields;
 use grid::Grid;
 use jobs::{JobBoard, JobsSystems};
@@ -99,12 +99,13 @@ pub use rules::{FoodSurvey, Mess};
 
 pub struct PestsPlugin;
 
-/// The pests' systems in [`SimSet::Main`], after the job board's upkeep.
+/// The pests' systems in [`clock::SimSet::Main`], after the job board's upkeep.
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PestsSystems;
 
 impl Plugin for PestsPlugin {
     fn build(&self, app: &mut App) {
+        ::save::SaveAppExt::add_save_section::<save::PestsSection>(app);
         app.replicate::<Nest>()
             .replicate_resource::<PestReport>()
             .add_visibility_filter::<Undiscovered>()
@@ -120,8 +121,7 @@ impl Plugin for PestsPlugin {
             .configure_sets(
                 FixedUpdate,
                 PestsSystems
-                    .in_set(SimSet::Main)
-                    .in_set(clock::SimStep::Upkeep)
+                    .in_set(clock::UpkeepStep::Damage)
                     .after(JobsSystems),
             )
             .add_systems(
@@ -171,7 +171,7 @@ impl PestRng {
 }
 
 /// The server's side of a nest, beside its [`Nest`]. Not replicated.
-#[derive(Component, Clone, Debug, Default, PartialEq)]
+#[derive(Component, Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Colony {
     /// Exact population; [`Nest::population`] is this rounded.
     pub population: f32,

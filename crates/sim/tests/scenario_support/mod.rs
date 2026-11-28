@@ -14,7 +14,9 @@ use sim::protocol::build::BuildCommand;
 use sim::protocol::clock::GameClock;
 use sim::protocol::coords::{Rotation, TilePos, TileRect, Vertex, WallRun};
 use sim::protocol::defs::GameData;
-use sim::protocol::economy::{EconomyCommand, GoodKind, Ledger, LedgerPeriod, Money, Stock, Wallet};
+use sim::protocol::economy::{
+    EconomyCommand, GoodKind, Ledger, LedgerPeriod, Money, Stock, Wallet,
+};
 use sim::protocol::grime::Cleanliness;
 use sim::protocol::guide::{GuideState, StepState};
 use sim::protocol::jobs::StaffRole;
@@ -232,7 +234,9 @@ impl DayLog {
             short_of_fuel: traffic.short_of_fuel - seen.short_of_fuel,
             no_fuel: traffic.no_fuel - seen.no_fuel,
             litres: traffic.litres_sold - seen.litres_sold,
-            cleanliness: world.get_resource::<Cleanliness>().map_or(100, |c| c.rating),
+            cleanliness: world
+                .get_resource::<Cleanliness>()
+                .map_or(100, |c| c.rating),
             reputation: profile.reputation,
             class: profile.class.0,
             wallet: world.resource::<Wallet>().balance,
@@ -290,7 +294,13 @@ pub fn fix_fuel(app: &mut App) {
     );
     // Auto-restock orders on the next tick; ordering now as well is refused
     // only if that has already happened.
-    command(app, EconomyCommand::RestockNow { object: tank, slot: 0 });
+    command(
+        app,
+        EconomyCommand::RestockNow {
+            object: tank,
+            slot: 0,
+        },
+    );
 }
 
 /// Prices every drink in the shed's cabinet at its fair price.
@@ -330,10 +340,7 @@ pub fn free_cabinet(app: &mut App) {
     command(
         app,
         BuildCommand::RemoveWalls {
-            run: WallRun::between(
-                Vertex::new(a.x, a.z, 0),
-                Vertex::new(a.x + 1, a.z, 0),
-            ),
+            run: WallRun::between(Vertex::new(a.x, a.z, 0), Vertex::new(a.x + 1, a.z, 0)),
         },
     );
 }

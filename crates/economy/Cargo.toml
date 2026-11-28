@@ -17,6 +17,8 @@ rooms.workspace = true
 bevy.workspace = true
 bevy_replicon.workspace = true
 fastrand.workspace = true
+serde.workspace = true
+save.workspace = true
 
 [dev-dependencies]
 content.workspace = true

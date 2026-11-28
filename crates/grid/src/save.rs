@@ -1,5 +1,7 @@
-//! Design note: saving, loading, and the join snapshot. Nothing here is
-//! implemented yet; this is input for the pass that builds it.
+//! The grid's save section, after the design note it was built from.
+//!
+//! Design note: saving, loading, and the join snapshot. Written before the
+//! `save` crate existed, as input for the pass that built it.
 //!
 //! The scope makes the save file and the join snapshot one format. Replicon
 //! already sends joiners what is replicated; the save adds the server's own
@@ -83,3 +85,87 @@
 //! Headline: save only authoritative state, keyed by stable save ids rather
 //! than entity bits, in per-crate sections under one versioned header, and
 //! rebuild every index, map and summary by running the ordinary systems.
+
+use ::save::{SaveEntities, Section};
+use bevy::prelude::*;
+use protocol::coords::ChunkKey;
+use protocol::site::Site;
+use serde::{Deserialize, Serialize};
+
+use crate::{Chunk, Grid, Layer};
+
+/// One stored chunk: its key and each layer's bytes.
+#[derive(Serialize, Deserialize)]
+struct SavedChunk {
+    key: ChunkKey,
+    #[serde(with = "protocol::save::bytes")]
+    floor: Vec<u8>,
+    #[serde(with = "protocol::save::bytes")]
+    wall_north: Vec<u8>,
+    #[serde(with = "protocol::save::bytes")]
+    wall_west: Vec<u8>,
+}
+
+/// The site and every chunk of the grid. Chunk entities are not saved: the
+/// grid's own flush spawns them again in the first frame.
+#[derive(Serialize, Deserialize)]
+pub(crate) struct GridSection {
+    site: Option<Site>,
+    chunks: Vec<SavedChunk>,
+}
+
+impl Section for GridSection {
+    const NAME: &'static str = "grid";
+
+    fn capture(world: &mut World, _: &mut SaveEntities) -> Self {
+        let grid = world.resource::<Grid>();
+        let mut chunks: Vec<SavedChunk> = grid
+            .chunks
+            .iter()
+            .filter(|(_, chunk)| !chunk.is_empty())
+            .map(|(key, chunk)| SavedChunk {
+                key: *key,
+                floor: chunk.layer(Layer::Floor).to_vec(),
+                wall_north: chunk.layer(Layer::WallNorth).to_vec(),
+                wall_west: chunk.layer(Layer::WallWest).to_vec(),
+            })
+            .collect();
+        chunks.sort_by_key(|c| c.key);
+        Self {
+            site: world.get_resource::<Site>().cloned(),
+            chunks,
+        }
+    }
+
+    fn restore(self, world: &mut World) -> Result<(), String> {
+        if let Some(saved) = self.site {
+            match world.get_resource_mut::<Site>() {
+                Some(mut site) => {
+                    if site.map != saved.map {
+                        warn!(
+                            "the server was started on map `{}` and the save is on `{}`",
+                            site.map, saved.map
+                        );
+                    }
+                    *site = saved;
+                }
+                None => return Err("the world has no site".into()),
+            }
+        }
+        let mut grid = world.resource_mut::<Grid>();
+        for saved in self.chunks {
+            let layers = vec![saved.floor, saved.wall_north, saved.wall_west];
+            if layers
+                .iter()
+                .any(|l| l.len() != protocol::coords::CHUNK_AREA)
+            {
+                return Err(format!("chunk {:?} has the wrong size", saved.key));
+            }
+            grid.chunks.insert(saved.key, Chunk { layers });
+            // Flushed like a change: the chunk's entity is spawned and
+            // everything that follows the grid hears of it.
+            grid.pending.entry(saved.key).or_default();
+        }
+        Ok(())
+    }
+}

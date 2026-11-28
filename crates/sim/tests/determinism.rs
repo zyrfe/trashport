@@ -18,121 +18,11 @@
 
 mod support;
 
-use std::hash::{DefaultHasher, Hash, Hasher};
-
 use bevy::ecs::schedule::{LogLevel, ScheduleBuildSettings, ScheduleLabel};
 use bevy::prelude::*;
 use sim::SimPlugins;
-use sim::build::{ObjectIndex, ObjectKey};
-use sim::peons::Brain;
 use sim::protocol::clock::{GameClock, TICKS_PER_DAY};
-use sim::protocol::economy::{Ledger, Money, RoomLedger, Stock, Wallet};
-use sim::protocol::grime::Cleanliness;
-use sim::protocol::jobs::JobSummary;
-use sim::protocol::peons::{Peon, PeonMotion, PeonStatus};
-use sim::protocol::profile::PortProfile;
-use sim::protocol::rooms::Room;
-use sim::protocol::ships::{Ship, Traffic};
-use sim::ships::Visit;
 use support::*;
-
-/// Everything compared between runs at the end of a day.
-#[derive(Debug, PartialEq)]
-struct Snapshot {
-    tick: u64,
-    wallet: Money,
-    ledger: Ledger,
-    traffic: Traffic,
-    rooms: Vec<(u32, RoomLedger)>,
-    stocks: Vec<(Option<ObjectKey>, Stock)>,
-    peons: Vec<(u64, String, String, Option<u64>, [u32; 3], PeonStatus)>,
-    ships: Vec<(u64, Ship)>,
-    reputation: u32,
-    cleanliness: Option<Cleanliness>,
-    jobs: Option<JobSummary>,
-}
-
-fn snapshot(app: &mut App) -> Snapshot {
-    let world = app.world_mut();
-    let mut rooms: Vec<(u32, RoomLedger)> = world
-        .query::<(&Room, &RoomLedger)>()
-        .iter(world)
-        .map(|(room, books)| (room.id.0, books.clone()))
-        .collect();
-    rooms.sort_by_key(|(id, _)| *id);
-    // Keyed by what does not depend on entity ids: where objects stand,
-    // and the order peons and ships came in.
-    let mut stocks: Vec<(Option<ObjectKey>, Stock)> = world
-        .query::<(Entity, &Stock)>()
-        .iter(world)
-        .map(|(entity, stock)| (world.resource::<ObjectIndex>().key(entity), stock.clone()))
-        .collect();
-    stocks.sort_by_key(|(key, _)| *key);
-    let ship_serial = |world: &World, ship: Entity| world.get::<Visit>(ship).map(|v| v.serial);
-    let mut peons: Vec<(u64, String, String, Option<u64>, [u32; 3], PeonStatus)> = world
-        .query::<(&Peon, &Brain, &PeonMotion, &PeonStatus)>()
-        .iter(world)
-        .map(|(peon, brain, motion, status)| {
-            let pos = motion.pos.to_array().map(f32::to_bits);
-            let ship = peon.role.ship().and_then(|ship| ship_serial(world, ship));
-            (
-                brain.serial,
-                peon.species.clone(),
-                peon.name.clone(),
-                ship,
-                pos,
-                *status,
-            )
-        })
-        .collect();
-    peons.sort_by_key(|(serial, ..)| *serial);
-    let mut ships: Vec<(u64, Ship)> = world
-        .query::<(&Visit, &Ship)>()
-        .iter(world)
-        .map(|(visit, ship)| {
-            let mut ship = ship.clone();
-            // The pad is named by entity; where it stands is in `berth`.
-            ship.pad = Entity::PLACEHOLDER;
-            (visit.serial, ship)
-        })
-        .collect();
-    ships.sort_by_key(|(serial, _)| *serial);
-    Snapshot {
-        tick: world.resource::<GameClock>().tick,
-        wallet: world.resource::<Wallet>().balance,
-        ledger: world.resource::<Ledger>().clone(),
-        traffic: world.resource::<Traffic>().clone(),
-        rooms,
-        stocks,
-        peons,
-        ships,
-        reputation: world.resource::<PortProfile>().reputation.to_bits(),
-        cleanliness: world.get_resource::<Cleanliness>().cloned(),
-        jobs: world.get_resource::<JobSummary>().cloned(),
-    }
-}
-
-/// A digest of every peon's position and doings, and the wallet.
-fn digest(app: &mut App) -> u64 {
-    let world = app.world_mut();
-    let mut peons: Vec<(u64, [u32; 3], u8, u8)> = world
-        .query::<(&Brain, &PeonMotion, &PeonStatus)>()
-        .iter(world)
-        .map(|(brain, motion, status)| {
-            (
-                brain.serial,
-                motion.pos.to_array().map(f32::to_bits),
-                status.activity as u8,
-                status.satisfaction,
-            )
-        })
-        .collect();
-    peons.sort();
-    let mut hasher = DefaultHasher::new();
-    peons.hash(&mut hasher);
-    world.resource::<Wallet>().balance.0.hash(&mut hasher);
-    hasher.finish()
-}
 
 /// How often the digest is taken, in ticks.
 const DIGEST_TICKS: u64 = 10;
@@ -284,13 +174,31 @@ fn the_promenade_repeats_over_two_days() {
 /// Every system of the simulation tick, and of the frame that applies
 /// commands, that touches data another one also touches runs in a set
 /// order. Bevy runs unordered systems in whatever order its threads get to
-/// them, so any such pair would make runs part ways.
+/// them, so any such pair would make runs part ways, and a loaded game part
+/// ways with the one that was saved.
+///
+/// Strict on two counts. Message queues count like any other data: a
+/// system writing a message and one reading it (or two writing it) must be
+/// ordered, so the message is read the same tick every time; nothing is
+/// exempt (Bevy 0.20 exempts no `Messages<T>` by itself, and the app must
+/// not add any with `allow_ambiguous_resource`). And the order must be
+/// declared: the sync points Bevy inserts after systems with `Commands`
+/// also order the systems on either side of them, which can hide a pair
+/// nobody ordered and then reorder it when a system gains or loses a
+/// `Commands`. So the schedules are checked without them.
 #[test]
 fn the_tick_has_no_unordered_conflicts() {
     let mut app = App::new();
     app.add_plugins((MinimalPlugins, SimPlugins));
     app.finish();
     app.cleanup();
+    let world = app.world_mut();
+    let ignored: Vec<String> = world
+        .resource::<Schedules>()
+        .iter_ignored_ambiguities()
+        .map(|id| format!("{:?}", world.components().get_name(*id)))
+        .collect();
+    assert!(ignored.is_empty(), "data exempt from ordering: {ignored:?}");
     for label in [FixedUpdate.intern(), Update.intern()] {
         let world = app.world_mut();
         let mut schedule = world
@@ -299,6 +207,7 @@ fn the_tick_has_no_unordered_conflicts() {
             .expect("the schedule");
         schedule.set_build_settings(ScheduleBuildSettings {
             ambiguity_detection: LogLevel::Error,
+            auto_insert_apply_deferred: false,
             ..default()
         });
         let error = schedule
@@ -337,4 +246,19 @@ fn wear_and_pests_do_not_go_by_entity_ids() {
     );
     assert!(last.ledger.all_time.units_spoiled() > 0, "pests came");
     assert_same(&plain, &other, "a gas station, other entity ids");
+}
+
+
+/// The order of the tick, system by system:
+/// `cargo test -p sim --test determinism -- --ignored --nocapture tick_order`.
+#[test]
+#[ignore]
+fn print_tick_order() {
+    let mut app = server();
+    app.world_mut().run_schedule(FixedUpdate);
+    let schedules = app.world().resource::<Schedules>();
+    let schedule = schedules.get(FixedUpdate).expect("the tick");
+    for (i, (_, system)) in schedule.systems().expect("built").enumerate() {
+        eprintln!("{i:3} {}", system.name());
+    }
 }

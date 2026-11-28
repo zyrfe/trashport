@@ -108,6 +108,7 @@ mod links;
 mod map;
 mod query;
 mod regions;
+mod save;
 mod search;
 mod waypoints;
 
@@ -181,6 +182,7 @@ pub struct NavPlugin;
 
 impl Plugin for NavPlugin {
     fn build(&self, app: &mut App) {
+        ::save::SaveAppExt::add_save_section::<save::NavSection>(app);
         app.init_resource::<NavGrid>()
             .init_resource::<FlowFields>()
             .init_resource::<NavBlockers>()
@@ -202,7 +204,9 @@ impl Plugin for NavPlugin {
             .add_systems(FixedUpdate, sync_nav.in_set(NavSystems))
             .add_systems(
                 PostUpdate,
-                (collect_chunk_changes, sync_nav).chain().in_set(NavSystems),
+                (collect_chunk_changes, sync_nav, save::take_saved_counters)
+                    .chain()
+                    .in_set(NavSystems),
             );
     }
 }

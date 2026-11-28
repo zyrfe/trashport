@@ -1,4 +1,5 @@
-//! The scenario's introduction: a card shown once when the game starts,
+//! The scenario's introduction: a card shown once when a game begins (not
+//! when a save is loaded, nor to someone joining a game long under way),
 //! with the scenario's name, a few sentences and a "Let's go" button. Esc
 //! or Enter dismiss it too. It sits on the right under the HUD, where the
 //! inspector opens, so the station stays in view; it leaves the world
@@ -121,8 +122,17 @@ pub(crate) fn intro_card() -> impl Bundle {
     )
 }
 
-/// Opens the card the first time a scenario's introduction arrives.
-pub(crate) fn open_intro(view: Option<Res<IntroView>>, mut state: ResMut<IntroState>) {
+/// A game older than this, in ticks, when this client first sees it is a
+/// loaded save or one long under way: its introduction is not shown.
+pub const INTRO_TICKS: u64 = protocol::clock::TICKS_PER_DAY / 4;
+
+/// Opens the card the first time a scenario's introduction arrives, for a
+/// game just begun.
+pub(crate) fn open_intro(
+    view: Option<Res<IntroView>>,
+    clock: Option<Res<protocol::clock::GameClock>>,
+    mut state: ResMut<IntroState>,
+) {
     let Some(view) = view else { return };
     if view.text.is_empty() && view.name.is_empty() {
         return;
@@ -130,8 +140,18 @@ pub(crate) fn open_intro(view: Option<Res<IntroView>>, mut state: ResMut<IntroSt
     if state.shown_for.as_deref() == Some(view.id.as_str()) {
         return;
     }
+    // Wait for the clock, to tell a new game from a loaded one.
+    let Some(clock) = clock else {
+        if !state.hold {
+            return;
+        }
+        state.shown_for = Some(view.id.clone());
+        state.open = true;
+        return;
+    };
     state.shown_for = Some(view.id.clone());
-    if !state.suppressed || state.hold {
+    let fresh = clock.tick < INTRO_TICKS;
+    if (fresh && !state.suppressed) || state.hold {
         state.open = true;
         info!("intro: {}", view.name);
     }

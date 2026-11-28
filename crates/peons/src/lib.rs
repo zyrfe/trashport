@@ -85,6 +85,7 @@ pub mod life;
 pub mod needs;
 pub mod queue;
 pub mod roomstaff;
+mod save;
 pub mod senses;
 pub mod staff;
 pub mod tuning;
@@ -97,7 +98,6 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy_replicon::prelude::*;
 use build::{ObjectIndex, ObjectKey};
-use clock::SimSet;
 use content::{ModelMetas, Pose, yaw_towards};
 use economy::{
     Choice, EconomySystems, SaleAt, Till, choose_purchase, has_kind_in_stock, sells_kind,
@@ -130,13 +130,14 @@ pub use staff::{Staff, StaffSystems};
 
 pub struct PeonsPlugin;
 
-/// The peons' systems in [`SimSet::Main`], after the economy and the job
+/// The peons' systems in [`clock::SimSet::Main`], after the economy and the job
 /// board's upkeep.
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PeonsSystems;
 
 impl Plugin for PeonsPlugin {
     fn build(&self, app: &mut App) {
+        ::save::SaveAppExt::add_save_section::<save::PeonsSection>(app);
         app.replicate::<Peon>()
             .replicate::<PeonMotion>()
             .replicate::<PeonStatus>()
@@ -166,11 +167,9 @@ impl Plugin for PeonsPlugin {
                 FixedUpdate,
                 (
                     StaffSystems
-                        .in_set(SimSet::Main)
                         .in_set(clock::SimStep::Trade)
                         .before(EconomySystems),
                     PeonsSystems
-                        .in_set(SimSet::Main)
                         .in_set(clock::SimStep::Trade)
                         .after(EconomySystems)
                         .after(JobsSystems),
@@ -281,7 +280,7 @@ impl PeonRng {
 }
 
 /// Which post a room staff member works.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Station {
     /// A counter's staff side: taking orders and payment.
     Counter,
@@ -290,7 +289,7 @@ pub enum Station {
 }
 
 /// What a peon is doing. Server only.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Task {
     /// Pick the next task.
     Think,
@@ -298,26 +297,34 @@ pub enum Task {
     Loiter { until: u64 },
     /// Walking to `object` to buy something for `need`.
     GoShop {
+        #[serde(with = "protocol::entity_serde")]
         object: Entity,
         need: Need,
         socket: Pose,
     },
     /// Waiting in line for `object`.
     Queue {
+        #[serde(with = "protocol::entity_serde")]
         object: Entity,
         need: Need,
         since: u64,
     },
     /// At `object`, paying, until `until`.
     Buy {
+        #[serde(with = "protocol::entity_serde")]
         object: Entity,
         need: Need,
         until: u64,
     },
     /// Walking to seat number `seat` of `object`.
-    GoRest { object: Entity, seat: usize },
+    GoRest {
+        #[serde(with = "protocol::entity_serde")]
+        object: Entity,
+        seat: usize,
+    },
     /// Sitting on seat `seat` of `object` until `until`.
     Rest {
+        #[serde(with = "protocol::entity_serde")]
         object: Entity,
         seat: usize,
         until: u64,
@@ -354,6 +361,7 @@ pub enum Task {
     /// Room staff: walking to `post` in `room`.
     GoPost {
         room: RoomId,
+        #[serde(with = "protocol::entity_serde")]
         post: Entity,
         station: Station,
     },
@@ -361,6 +369,7 @@ pub enum Task {
     /// there was anything to do.
     Serve {
         room: RoomId,
+        #[serde(with = "protocol::entity_serde")]
         post: Entity,
         station: Station,
         quiet: u64,
@@ -458,7 +467,7 @@ impl Task {
 }
 
 /// A peon's mind. Server only.
-#[derive(Component, Clone, Debug)]
+#[derive(Component, Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Brain {
     /// The peon's place in the order everyone came ashore or was hired,
     /// from [`PeonSerials`]. Peons think in this order each tick, and their
@@ -479,6 +488,7 @@ pub struct Brain {
     /// Tries made at each need, indexed like [`Need::ALL`].
     pub attempts: [u8; Need::COUNT],
     /// Objects and rooms (by entity) already tried and found wanting.
+    #[serde(with = "protocol::save::entity_seq")]
     pub tried: Vec<Entity>,
     /// Tick `attempts` and `tried` were last cleared, for passengers.
     pub memory_since: u64,
@@ -509,6 +519,7 @@ pub struct Brain {
     /// When they joined the line they are in, to see how long service took.
     pub queued_at: Option<u64>,
     /// The shelf a shopper has just looked over, to buy from first.
+    #[serde(with = "protocol::save::entity_opt")]
     pub browsed: Option<Entity>,
     /// Crew on a refuelling stop: no time for a sit-down meal, a browse or
     /// a lounge, only a quick drink or snack.
@@ -595,7 +606,7 @@ pub fn good_kind_for(need: Need) -> Option<GoodKind> {
 }
 
 /// Where a peon is walking to.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct WalkGoal {
     /// The walkable tile the route ends on.
     pub tile: TilePos,
@@ -623,7 +634,7 @@ pub struct Route {
 }
 
 /// A peon's route. Server only.
-#[derive(Component, Clone, Debug, Default)]
+#[derive(Component, Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Walker {
     /// Points still to walk through, nearest first. `y` is the floor height
     /// of the point's level.

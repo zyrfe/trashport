@@ -158,11 +158,12 @@ impl StaffRole {
 /// neighbouring tile when it cannot be walked (a bin, a broken cabinet).
 /// `work` is ticks of work at that spot. Higher `priority` is claimed first;
 /// a job's effective priority also rises the longer it waits.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct JobSpec {
     pub kind: JobKind,
     pub tile: TilePos,
     /// The object the work is on, if any: the bin, the broken cabinet, the nest.
+    #[serde(with = "crate::save::entity_opt")]
     pub object: Option<Entity>,
     pub work: u32,
     pub priority: u8,

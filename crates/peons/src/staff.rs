@@ -72,7 +72,7 @@ pub struct StaffSystems;
 
 /// A staff member's employment and state of mind. Server only; the UI sees
 /// [`StaffMember`] and [`StaffRoster`].
-#[derive(Component, Clone, Debug, PartialEq)]
+#[derive(Component, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Staff {
     pub id: StaffId,
     pub role: StaffRole,

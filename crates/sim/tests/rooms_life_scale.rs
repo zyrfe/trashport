@@ -351,4 +351,35 @@ fn five_hundred_passengers_on_a_promenade() {
         diner.served
     );
     assert!(stats.meals_cooked >= 100, "{} meals", stats.meals_cooked);
+    // Saving this crowd: the capture holds up the tick; encoding,
+    // compressing and writing happen on another thread in a game.
+    let started = Instant::now();
+    let info = sim::save::save_info(app.world_mut(), None);
+    let snapshot = sim::save::capture(app.world_mut(), info);
+    let capture = started.elapsed();
+    let bytes = snapshot.encode().expect("saved");
+    let total = started.elapsed();
+    let file = sim::save::format::read_file(&bytes).expect("the save reads");
+    let raw: usize = file.sections.iter().map(|s| s.data.len()).sum();
+    let load_started = Instant::now();
+    let mut loaded = App::new();
+    loaded.add_plugins((MinimalPlugins, SimPlugins));
+    loaded.insert_resource(sim::save::PendingLoad::new(file, "the scale port"));
+    loaded.finish();
+    loaded.cleanup();
+    loaded.update();
+    let peons_loaded = loaded
+        .world_mut()
+        .query::<&Peon>()
+        .iter(loaded.world())
+        .count();
+    eprintln!(
+        "  save: capture {:.1} ms, capture to bytes {:.0} ms, {} KB ({} KB before \
+         compression); load and first frame {:.0} ms, {peons_loaded} peons back",
+        capture.as_secs_f64() * 1000.0,
+        total.as_secs_f64() * 1000.0,
+        bytes.len() / 1024,
+        raw / 1024,
+        load_started.elapsed().as_secs_f64() * 1000.0
+    );
 }

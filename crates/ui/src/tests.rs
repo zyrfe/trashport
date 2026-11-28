@@ -1019,7 +1019,10 @@ fn guide_app() -> App {
         .add_message::<GuideCommand>()
         .add_message::<GuideStepCompleted>()
         .add_message::<camera::FocusCamera>()
-        .add_plugins(guide_sync::GuideSyncPlugin)
+        .add_message::<EconomyCommand>()
+        .add_message::<BuildCommand>()
+        .insert_resource(PortSettings::default())
+        .add_plugins((InspectorPlugin, guide_sync::GuideSyncPlugin))
         .add_observer(guide::on_guide_activate)
         .add_observer(intro::on_intro_activate)
         .add_systems(
@@ -1205,6 +1208,7 @@ fn g_hides_and_shows_the_guide_and_reopens_a_skipped_one() {
         },
     );
     tap(&mut app, KeyCode::KeyG);
+    app.update();
     assert_eq!(guide_sent(&mut app), [GuideCommand::Reopen]);
 }
 
@@ -1316,10 +1320,6 @@ fn the_pointer_picks_the_object_that_needs_the_fix_nearest_the_camera() {
     );
     // With the inspector open on another overpriced drink cabinet, its
     // price stepper is outlined instead of anything being marked.
-    app.add_plugins(InspectorPlugin)
-        .add_message::<EconomyCommand>()
-        .add_message::<BuildCommand>();
-    app.insert_resource(PortSettings::default());
     select(&mut app, Some(mid_dear));
     app.update();
     let resolved = app.world().resource::<pointer::ResolvedPointer>().clone();
@@ -1351,6 +1351,7 @@ fn the_introduction_shows_once_and_enter_or_esc_closes_it() {
         query.single(app.world()).unwrap().display != Display::None
     };
     assert!(!intro_shown(&mut app));
+    app.init_resource::<protocol::clock::GameClock>();
     app.insert_resource(ScenarioInfo {
         id: "inherited_station".into(),
         name: "The Inheritance".into(),
@@ -1425,4 +1426,284 @@ fn a_finished_step_queues_its_toast_behind_the_one_showing() {
     }
     assert_eq!(toasts(&mut app), 1);
     assert!(texts(&mut app).contains(&"Second".to_owned()));
+}
+
+// ---------------------------------------------------------------------------
+// The menus.
+
+use bevy::input_focus::InputFocus;
+use net::{ClientConnection, ConnectionStatus};
+use protocol::save::{SaveCommand, SaveFinished, SaveStatus};
+use save::slots::{self as save_slots, TempDir};
+
+use crate::menu::{MenuButton, MenuContext, MenuRequest, MenuState, Screen};
+
+fn menu_app(dir: &TempDir) -> App {
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins);
+    let root = content::find_assets_root().expect("assets folder");
+    let data: GameData = content::load_game_data(&root).expect("data");
+    let saves = dir.root();
+    let mut state = MenuState::default();
+    state.go(Screen::Main, &saves);
+    app.insert_resource(data)
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(100)))
+        .insert_resource(MenuContext {
+            saves,
+            enabled: true,
+        })
+        .insert_resource(state)
+        .init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<InputFocus>()
+        .init_resource::<ConnectionStatus>()
+        .init_resource::<Selection>()
+        .add_message::<MenuRequest>()
+        .add_message::<menu::MenuFeedback>()
+        .add_message::<ClientConnection>()
+        .add_message::<SaveCommand>()
+        .add_message::<SaveFinished>()
+        .add_message::<notices::Explain>()
+        .add_observer(menu::on_menu_activate)
+        .add_systems(Startup, menu::spawn_menu)
+        .add_systems(
+            Update,
+            (
+                menu::menu_capture,
+                menu::menu_keys,
+                menu::hear_feedback,
+                menu::follow_connection,
+                menu::read_menu_text,
+                menu::refresh_menu,
+                menu::show_menu_focus,
+            )
+                .chain(),
+        );
+    init_panels(&mut app);
+    app.update();
+    app.update();
+    app
+}
+
+fn requests(app: &mut App) -> Vec<MenuRequest> {
+    app.world_mut()
+        .resource_mut::<Messages<MenuRequest>>()
+        .drain()
+        .collect()
+}
+
+fn screen(app: &App) -> Screen {
+    app.world().resource::<MenuState>().screen
+}
+
+fn press(app: &mut App, button: MenuButton) {
+    click::<MenuButton>(app, |b| *b == button);
+    app.update();
+}
+
+/// A slot with a save in it, written as a game would.
+fn saved_slot(dir: &TempDir, name: &str) -> save_slots::SlotEntry {
+    let root = dir.root();
+    let entry = save_slots::create_slot(
+        &root,
+        &save::NewSlot {
+            name: name.into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    // A slot whose current save will not read is listed as unusable.
+    std::fs::write(entry.dir.join(save::SaveKind::Current.file_name()), b"not a save").unwrap();
+    save_slots::find_slot(&root, &entry.id).unwrap()
+}
+
+#[test]
+fn the_main_menu_starts_a_new_game_with_the_suggested_name() {
+    let dir = TempDir::new("menu-new");
+    let mut app = menu_app(&dir);
+    assert_eq!(screen(&app), Screen::Main);
+    assert!(app.world().resource::<camera::KeyboardCaptured>().0, "the menu has the keyboard");
+    let shown = texts(&mut app);
+    assert!(shown.contains(&"TRASHPORT".to_owned()), "{shown:?}");
+    // No slots: nothing to continue, New game has the focus.
+    assert!(!exists_button(&mut app, &MenuButton::Continue));
+    press(&mut app, MenuButton::NewGame);
+    assert_eq!(screen(&app), Screen::New);
+    let name = app.world().resource::<MenuState>().name.clone();
+    assert!(!name.is_empty());
+    click::<MenuButton>(&mut app, |b| *b == MenuButton::Start);
+    assert_eq!(screen(&app), Screen::Starting);
+    assert_eq!(
+        requests(&mut app),
+        [MenuRequest::New {
+            name,
+            scenario: None,
+            map: None,
+            guide: true,
+            host: false,
+        }]
+    );
+    // The server refused the name: back to the form, saying why.
+    app.world_mut().write_message(menu::MenuFeedback::StartFailed {
+        request: MenuRequest::New {
+            name: "Taken".into(),
+            scenario: None,
+            map: None,
+            guide: true,
+            host: false,
+        },
+        reason: "A slot named “Taken” already exists".into(),
+    });
+    app.update();
+    app.update();
+    assert_eq!(screen(&app), Screen::New);
+    assert!(texts(&mut app).iter().any(|t| t.contains("already exists")));
+    // Esc goes back to the main menu.
+    tap(&mut app, KeyCode::Escape);
+    assert_eq!(screen(&app), Screen::Main);
+}
+
+fn exists_button(app: &mut App, button: &MenuButton) -> bool {
+    let mut query = app.world_mut().query::<&MenuButton>();
+    query.iter(app.world()).any(|b| b == button)
+}
+
+#[test]
+fn continue_loads_the_last_slot_and_the_list_shows_unusable_ones() {
+    let dir = TempDir::new("menu-load");
+    let broken = saved_slot(&dir, "Broken port");
+    let mut app = menu_app(&dir);
+    // The only slot cannot load: no Continue.
+    assert!(!exists_button(&mut app, &MenuButton::Continue));
+    press(&mut app, MenuButton::LoadGame);
+    assert_eq!(screen(&app), Screen::Load);
+    let shown = texts(&mut app);
+    assert!(shown.contains(&"Broken port".to_owned()), "{shown:?}");
+    assert!(shown.iter().any(|t| t.starts_with("\u{26D4}")), "the reason shows: {shown:?}");
+
+    // Delete asks inline first, naming the slot; "Keep it" keeps it.
+    press(&mut app, MenuButton::Delete(broken.id.clone()));
+    assert!(texts(&mut app).iter().any(|t| t.contains("Delete “Broken port”")));
+    press(&mut app, MenuButton::DeleteNo);
+    assert!(broken.dir.exists());
+    press(&mut app, MenuButton::Delete(broken.id.clone()));
+    press(&mut app, MenuButton::DeleteYes(broken.id.clone()));
+    assert!(!broken.dir.exists(), "deleted");
+    assert!(app.world().resource::<MenuState>().slots.is_empty());
+}
+
+#[test]
+fn renaming_a_slot_happens_in_its_row() {
+    let dir = TempDir::new("menu-rename");
+    let slot = saved_slot(&dir, "Old name");
+    let mut app = menu_app(&dir);
+    press(&mut app, MenuButton::LoadGame);
+    press(&mut app, MenuButton::Rename(slot.id.clone()));
+    assert_eq!(app.world().resource::<MenuState>().edit_text, "Old name");
+    app.world_mut().resource_mut::<MenuState>().edit_text = "New name".into();
+    press(&mut app, MenuButton::EditOk);
+    let names: Vec<String> = app
+        .world()
+        .resource::<MenuState>()
+        .slots
+        .iter()
+        .map(|s| s.meta.name.clone())
+        .collect();
+    assert_eq!(names, ["New name"]);
+}
+
+#[test]
+fn join_checks_the_code_and_back_cancels_at_any_stage() {
+    let dir = TempDir::new("menu-join");
+    let mut app = menu_app(&dir);
+    press(&mut app, MenuButton::JoinGame);
+    assert_eq!(screen(&app), Screen::Join);
+    app.world_mut().resource_mut::<MenuState>().code = "hello".into();
+    press(&mut app, MenuButton::Join);
+    assert!(
+        app.world_mut()
+            .resource_mut::<Messages<ClientConnection>>()
+            .drain()
+            .next()
+            .is_none(),
+        "a bad code sends nothing"
+    );
+    let code = net::JoinCode::udp(
+        "127.0.0.1:7777".parse().unwrap(),
+        net::SessionSecret::random(),
+    )
+    .encode();
+    app.world_mut().resource_mut::<MenuState>().code = code;
+    click::<MenuButton>(&mut app, |b| *b == MenuButton::Join);
+    let sent: Vec<ClientConnection> = app
+        .world_mut()
+        .resource_mut::<Messages<ClientConnection>>()
+        .drain()
+        .collect();
+    assert!(matches!(sent.as_slice(), [ClientConnection::Start(net::NetMode::Connect(_))]));
+    *app.world_mut().resource_mut::<ConnectionStatus>() = ConnectionStatus::Connecting;
+    app.update();
+    app.update();
+    assert!(exists_button(&mut app, &MenuButton::CancelJoin));
+    click::<MenuButton>(&mut app, |b| *b == MenuButton::CancelJoin);
+    let sent: Vec<ClientConnection> = app
+        .world_mut()
+        .resource_mut::<Messages<ClientConnection>>()
+        .drain()
+        .collect();
+    assert!(matches!(sent.as_slice(), [ClientConnection::End]));
+    // A failure says why.
+    *app.world_mut().resource_mut::<ConnectionStatus>() =
+        ConnectionStatus::Failed(net::JoinFailure::NoAnswer);
+    app.update();
+    app.update();
+    assert!(texts(&mut app).iter().any(|t| t.contains("did not answer")));
+}
+
+#[test]
+fn esc_opens_the_game_menu_only_when_nothing_else_wants_it() {
+    let dir = TempDir::new("menu-pause");
+    let mut app = menu_app(&dir);
+    app.world_mut().resource_mut::<MenuState>().screen = Screen::Off;
+    *app.world_mut().resource_mut::<ConnectionStatus>() = ConnectionStatus::Connected;
+    app.insert_resource(SaveStatus {
+        slot: Some("Port".into()),
+        slot_id: Some("port".into()),
+        ..default()
+    });
+    app.update();
+    // Something selected: Esc is the tools', to clear it.
+    let thing = app.world_mut().spawn_empty().id();
+    app.world_mut().resource_mut::<Selection>().entity = Some(thing);
+    tap(&mut app, KeyCode::Escape);
+    assert_eq!(screen(&app), Screen::Off);
+    app.world_mut().resource_mut::<Selection>().entity = None;
+    tap(&mut app, KeyCode::Escape);
+    assert_eq!(screen(&app), Screen::Pause);
+    app.update();
+    // A joiner (no host link) sees no save buttons.
+    assert!(!exists_button(&mut app, &MenuButton::SaveNow));
+    assert!(exists_button(&mut app, &MenuButton::ToMenu));
+    tap(&mut app, KeyCode::Escape);
+    assert_eq!(screen(&app), Screen::Off);
+}
+
+#[test]
+fn arrows_move_the_keyboard_between_buttons() {
+    let dir = TempDir::new("menu-keys");
+    let mut app = menu_app(&dir);
+    let focused = |app: &mut App| {
+        let focus = app.world().resource::<InputFocus>().get();
+        focus.and_then(|e| app.world().get::<MenuButton>(e).cloned())
+    };
+    // Nothing focused yet in a test (no AutoFocus hook runs focus here
+    // without the plugin): Down goes to the first button.
+    app.world_mut().resource_mut::<InputFocus>().clear();
+    tap(&mut app, KeyCode::ArrowDown);
+    assert_eq!(focused(&mut app), Some(MenuButton::NewGame));
+    tap(&mut app, KeyCode::ArrowDown);
+    assert_eq!(focused(&mut app), Some(MenuButton::LoadGame));
+    tap(&mut app, KeyCode::ArrowUp);
+    assert_eq!(focused(&mut app), Some(MenuButton::NewGame));
+    tap(&mut app, KeyCode::ArrowUp);
+    assert_eq!(focused(&mut app), Some(MenuButton::Quit), "wraps round");
 }

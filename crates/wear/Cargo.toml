@@ -17,6 +17,8 @@ fastrand.workspace = true
 fields.workspace = true
 build.workspace = true
 jobs.workspace = true
+serde.workspace = true
+save.workspace = true
 
 [dev-dependencies]
 content.workspace = true

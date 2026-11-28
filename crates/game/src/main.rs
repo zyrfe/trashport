@@ -1,8 +1,12 @@
 //! The shipped game: the client plus an in-process server.
 //!
 //! - `game` hosts on `--port` (default 7777) and connects to itself over UDP,
-//!   the same way a remote player connects.
-//! - `game --join <addr:port>` joins a running host.
+//!   the same way a remote player connects. Nobody else can join: the router
+//!   is never asked for anything.
+//! - `game --host` opens the game to friends: it asks the router to open the
+//!   port and logs a join code (`--no-portmap` skips the router;
+//!   `--public-address <ip>` names an address you forwarded by hand).
+//! - `game --join <code>` joins a host with the join code it logged.
 //! - A hosted new game starts with the inherited gas station and the guide
 //!   (`--scenario <id>` picks another starting scenario from
 //!   `scenarios.ron`; `--scenario empty` is the bare lot, still with the
@@ -21,7 +25,9 @@
 //! `--guide-collapsed`, `--guide-fix <what>`, `--guide-standin`. See the
 //! `devtools` crate.
 
-use std::net::{Ipv4Addr, SocketAddr, ToSocketAddrs};
+mod session;
+
+use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 
 use bevy::asset::AssetMetaCheck;
@@ -31,19 +37,31 @@ use bevy::winit::WinitSettings;
 use clap::Parser;
 use client::ClientPlugins;
 use devtools::{DevServer, DevServerModes, DevToolsPlugin};
-use server::ServerOptions;
+use server::{GameOptions, GameStart, LoadGame, NewGame, ServerHandle, ServerOptions};
+use session::{Hosted, MenuScript, PauseAtStart, Session};
 use sim::SimPlugins;
 use sim::content::{ContentPlugin, find_assets_root};
-use sim::net::{DEFAULT_PORT, NetMode, NetPlugin};
+use sim::net::{DEFAULT_PORT, HostOptions, JoinCode, NetMode, NetPlugin};
 use sim::protocol::clock::GameSpeed;
 use sim::scenario::StartingScenario;
 
 /// Trashport.
 #[derive(Parser, Debug)]
 struct Args {
-    /// Join a running game at this address instead of hosting.
-    #[arg(long, value_name = "ADDR:PORT")]
+    /// Join a running game with the host's join code (`TP1-...`) instead
+    /// of hosting.
+    #[arg(long, value_name = "CODE")]
     join: Option<String>,
+    /// Host for friends: ask the router to open the port and log a join code.
+    #[arg(long, conflicts_with = "join")]
+    host: bool,
+    /// With `--host`: do not ask the router to open the port.
+    #[arg(long, requires = "host")]
+    no_portmap: bool,
+    /// With `--host`: the address friends reach you at, `IP` or `IP:PORT`,
+    /// for a port you forwarded by hand.
+    #[arg(long, value_name = "IP[:PORT]", requires = "host", value_parser = sim::net::parse_public_address)]
+    public_address: Option<SocketAddr>,
     /// UDP port to host on.
     #[arg(long, default_value_t = DEFAULT_PORT)]
     port: u16,
@@ -196,6 +214,31 @@ struct Args {
     /// seconds in: `tank`, `drinks`, `janitor`, `technician`, comma separated.
     #[arg(long, value_name = "WHAT,..", value_delimiter = ',')]
     guide_fix: Vec<String>,
+    /// Skip this guide step through the real command a few seconds in.
+    #[arg(long, value_name = "ID")]
+    guide_skip: Option<String>,
+    /// Play in this save slot, by name or id: load its latest save, or with
+    /// `--new` start a new game in it (with `--scenario`, if given).
+    #[arg(long, value_name = "NAME")]
+    slot: Option<String>,
+    /// With `--slot`: make the slot and start a new game in it.
+    #[arg(long, requires = "slot")]
+    new: bool,
+    /// Load the most recently played slot.
+    #[arg(long = "continue", conflicts_with = "slot")]
+    continue_game: bool,
+    /// The saves folder, instead of `TRASHPORT_SAVES` or the platform's.
+    #[arg(long, value_name = "DIR")]
+    saves: Option<PathBuf>,
+    /// Open on this menu screen: main, new, load, join, or pause (the
+    /// in-game menu, once a game started by another flag is up).
+    #[arg(long, value_name = "SCREEN", value_parser = session::parse_screen)]
+    menu: Option<client::ui::menu::Screen>,
+    /// Menu actions at set times, `seconds:action,...`: save, pause,
+    /// tomenu, quit, continue, new:<name>, load:<slot>, join:<code>,
+    /// code:<text>, open.
+    #[arg(long, value_name = "SCRIPT", value_parser = session::parse_script)]
+    menu_script: Option<MenuScript>,
 }
 
 fn parse_window(value: &str) -> Result<(u32, u32), String> {
@@ -266,6 +309,30 @@ fn main() -> AppExit {
             Ok(_) => {}
         }
     }
+    let saves = sim::save::SavesRoot::or_default(args.saves.clone());
+    // A plain run opens on the main menu; flags that start a game go
+    // straight in, and use no save slot unless one is named.
+    let slot_game = args.slot.is_some() || args.continue_game;
+    let straight_in = args.join.is_some()
+        || args.scenario.is_some()
+        || slot_game
+        || args.demo
+        || args.demo_puppets
+        || args.demo_mess
+        || args.demo_promenade
+        || args.demo_crowd.is_some()
+        || args.guide_step.is_some()
+        || !args.guide_fix.is_empty()
+        || args.guide_skip.is_some()
+        || args.guide_standin
+        || args.intro
+        || args.select.is_some()
+        || args.designate.is_some()
+        || args.celebrate.is_some()
+        || args.tool.is_some()
+        || args.host
+        || matches!(args.menu, Some(client::ui::menu::Screen::Pause));
+    let menu_run = !straight_in;
     // The dev demos build their own port on an empty lot, guide skipped.
     let demo_lot = args.join.is_none()
         && (args.demo
@@ -274,10 +341,11 @@ fn main() -> AppExit {
             || args.demo_promenade
             || args.demo_crowd.is_some());
     let (mode, server) = match &args.join {
-        Some(target) => match resolve(target) {
-            Ok(addr) => (NetMode::Join { addr }, None),
+        _ if menu_run => (NetMode::TestClient, None),
+        Some(code) => match JoinCode::parse(code) {
+            Ok(code) => (NetMode::Connect(code), None),
             Err(err) => {
-                error!("{err}");
+                eprintln!("{}", err.message());
                 return AppExit::error();
             }
         },
@@ -287,6 +355,12 @@ fn main() -> AppExit {
                 map: args.map.clone(),
                 log: false,
                 exit_after: None,
+                hosting: HostOptions {
+                    open: args.host,
+                    portmap: !args.no_portmap,
+                    public_address: args.public_address,
+                    ..Default::default()
+                },
             };
             let modes = DevServerModes {
                 puppets: args.demo_puppets,
@@ -306,10 +380,39 @@ fn main() -> AppExit {
                         .unwrap_or_else(|| sim::protocol::scenario::INHERITED_STATION.to_owned()),
                 )
             };
-            let spawned = DevServer::spawn_scenario(options, modes, scenario);
+            let spawned = if slot_game {
+                // A game in a save slot: loaded, or new with `--new`.
+                let start = match (&args.slot, args.new) {
+                    (Some(name), true) => {
+                        let mut new = NewGame::named(name.clone());
+                        new.scenario = args.scenario.clone();
+                        new.map = args.map.clone();
+                        GameStart::New(new)
+                    }
+                    (Some(name), false) => GameStart::Load(LoadGame::latest(name.clone())),
+                    (None, _) => {
+                        let list = sim::save::slots::list_slots(&saves);
+                        match client::ui::menu::continue_slot(&list) {
+                            Some(slot) => GameStart::Load(LoadGame::latest(slot.id.0.clone())),
+                            None => {
+                                eprintln!("no saved game to continue in {saves}");
+                                return AppExit::error();
+                            }
+                        }
+                    }
+                };
+                let game = GameOptions {
+                    start,
+                    saves: args.saves.clone(),
+                    ..Default::default()
+                };
+                ServerHandle::spawn_game(options, game, |_| {}).map(Hosted::Plain)
+            } else {
+                DevServer::spawn_scenario(options, modes, scenario).map(Hosted::Dev)
+            };
             match spawned {
                 Ok(server) => {
-                    let addr = SocketAddr::new(Ipv4Addr::LOCALHOST.into(), server.addr.port());
+                    let addr = SocketAddr::new(Ipv4Addr::LOCALHOST.into(), server.port());
                     (NetMode::Join { addr }, Some(server))
                 }
                 Err(err) => {
@@ -366,16 +469,43 @@ fn main() -> AppExit {
             no_intro: args.no_intro,
             guide_collapsed: args.guide_collapsed,
             guide_fix: args.guide_fix,
+            guide_skip: args.guide_skip,
         },
     ))
     // Keep updating in the background: this client is in a live multiplayer game.
     .insert_resource(WinitSettings::continuous());
+    app.insert_resource(Session {
+        server,
+        port: args.port,
+        saves: args.saves.clone(),
+        portmap: !args.no_portmap,
+        public_address: args.public_address,
+        relaunch_args: session::relaunch_args(&std::env::args_os().collect::<Vec<_>>()),
+    })
+    .insert_resource(client::ui::menu::MenuContext {
+        saves: saves.clone(),
+        enabled: menu_run,
+    })
+    .insert_resource(args.menu_script.clone().unwrap_or_default())
+    .add_systems(Update, (session::handle_requests, session::run_script, session::open_pause_when_connected));
+    if menu_run {
+        let screen = args.menu.unwrap_or(client::ui::menu::Screen::Main);
+        let mut state = client::ui::menu::MenuState::default();
+        state.go(screen, &saves);
+        app.insert_resource(state);
+        info!("opening on the {screen:?} menu; saves in {saves}");
+    } else if args.menu == Some(client::ui::menu::Screen::Pause) {
+        app.insert_resource(PauseAtStart);
+    }
     if args.window.is_none() {
         app.add_systems(Startup, maximize);
     }
 
     let exit = app.run();
-    if let Some(server) = server {
+    // Stop the server this client hosts, saving its game.
+    if let Some(mut session) = app.world_mut().remove_resource::<Session>()
+        && let Some(server) = session.server.take()
+    {
         server.shutdown();
     }
     exit
@@ -406,17 +536,4 @@ fn without_cocoa_defaults(
         out.push(arg);
     }
     out
-}
-
-fn resolve(target: &str) -> Result<SocketAddr, String> {
-    let with_port = if target.contains(':') {
-        target.to_owned()
-    } else {
-        format!("{target}:{DEFAULT_PORT}")
-    };
-    with_port
-        .to_socket_addrs()
-        .map_err(|err| format!("cannot resolve `{target}`: {err}"))?
-        .find(|addr| addr.is_ipv4())
-        .ok_or_else(|| format!("no IPv4 address for `{target}`"))
 }

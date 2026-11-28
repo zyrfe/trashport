@@ -3,7 +3,8 @@
 //! objects (models with placeholder fallback), [`peons`] (animated
 //! characters glided between position updates), [`ships`] (landing and
 //! lifting off from their phase ticks), [`labels`] over them (thought
-//! bubbles, sold-out markers), and the desert around them.
+//! bubbles, sold-out markers, "can't be reached" marks from the client's
+//! own walkability map in [`reach`]), and the desert around them.
 //!
 //! To draw a new kind of replicated entity, add an observer on
 //! `On<Add<YourComponent>>` that inserts a `Transform`, `Visibility` and
@@ -48,7 +49,7 @@ use protocol::defs::GameData;
 
 pub use characters::{CharacterLibrary, CharacterRig, Gait};
 pub use clock::SmoothTick;
-pub use labels::{WorldAnchor, font, ui_font_source};
+pub use labels::{LabelShield, WorldAnchor, font, ui_font_source};
 pub use objects::{
     ModelAssets, ModelScene, ModelSpawner, ModelVisual, placeholder_color, placeholder_height,
 };
@@ -87,6 +88,7 @@ impl Plugin for ViewPlugin {
             .init_resource::<sidecars::Sidecars>()
             .init_resource::<ships::ShipEffects>()
             .init_resource::<labels::Bubbles>()
+            .init_resource::<labels::LabelShield>()
             .init_resource::<labels::StockMarkers>()
             .init_resource::<peons::PassengerRing>()
             .init_resource::<rooms::RoomHighlight>()

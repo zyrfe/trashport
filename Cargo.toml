@@ -26,12 +26,24 @@ ron = "0.12"
 clap = { version = "4", features = ["derive"] }
 # Seeded random numbers for the simulation, so runs repeat.
 fastrand = "2"
+# Save files: self-describing binary sections, deflate, a checksum, the platform's data folder.
+rmp-serde = "1"
+flate2 = "1"
+crc32fast = "1"
+dirs-next = "2"
+# Port mapping: UPnP IGD's blocking client (no async runtime), and the
+# default gateway from the routing table for NAT-PMP and PCP.
+igd-next = "0.18"
+netdev = { version = "0.48", default-features = false, features = ["gateway"] }
+# Join codes: the session key is derived from the code's secret.
+blake3 = "1"
 
 # Shared vocabulary.
 protocol = { path = "crates/protocol" }
 # Headless area crates.
 content = { path = "crates/content" }
 net = { path = "crates/net" }
+portmap = { path = "crates/portmap" }
 clock = { path = "crates/clock" }
 grid = { path = "crates/grid" }
 build = { path = "crates/build" }
@@ -44,6 +56,7 @@ pests = { path = "crates/pests" }
 profile = { path = "crates/profile" }
 research = { path = "crates/research" }
 rooms = { path = "crates/rooms" }
+save = { path = "crates/save" }
 scenario = { path = "crates/scenario" }
 guide = { path = "crates/guide" }
 peons = { path = "crates/peons" }

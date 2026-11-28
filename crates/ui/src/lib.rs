@@ -25,6 +25,9 @@
 //! - Refusals from the server and what a build would do appear next to the
 //!   cursor ([`notices`]).
 //!
+//! - The [`menu`]s: the main menu, new game, load and join, and the in-game
+//!   menu (Esc) with saving and hosting.
+//!
 //! Nothing here blocks: confirmations are drawn inline in the panels, and
 //! Esc backs out one step at a time ([`panels`]).
 
@@ -35,6 +38,7 @@ pub mod hud;
 pub mod inspector;
 pub mod intro;
 pub mod ledger;
+pub mod menu;
 pub mod notices;
 pub mod panels;
 pub mod pointer;
@@ -94,12 +98,18 @@ impl Plugin for UiPlugin {
             .init_resource::<intro::IntroState>()
             .init_resource::<celebrate::StepToasts>()
             .init_resource::<notices::TrafficMemory>()
+            .init_resource::<menu::MenuState>()
+            .init_resource::<menu::MenuContext>()
+            .init_resource::<bevy::input_focus::InputFocus>()
+            .add_message::<menu::MenuRequest>()
+            .add_message::<menu::MenuFeedback>()
+            .add_observer(menu::on_menu_activate)
             .add_message::<Explain>()
             .add_message::<guide::GuideAction>()
             .add_message::<guide::StepDone>()
             .add_message::<pointer::ShowMe>()
             .add_plugins(guide_sync::GuideSyncPlugin)
-            .add_systems(Startup, (spawn_hud, pointer::spawn_pointer))
+            .add_systems(Startup, (spawn_hud, pointer::spawn_pointer, menu::spawn_menu))
             .add_observer(guide::on_guide_activate)
             .add_observer(intro::on_intro_activate)
             .add_observer(hud::on_hud_activate)
@@ -118,10 +128,12 @@ impl Plugin for UiPlugin {
                 Update,
                 (
                     panels::type_into_entry,
+                    menu::menu_capture,
                     intro::intro_keys,
                     guide::guide_escape,
                     panels::keep_one_panel,
                     panels::handle_escape,
+                    menu::menu_keys,
                 )
                     .chain()
                     .in_set(UiInputSystems),
@@ -183,7 +195,19 @@ impl Plugin for UiPlugin {
                     )
                         .chain(),
                     (intro::open_intro, intro::show_intro).chain(),
+                    (
+                        menu::hear_feedback,
+                        menu::follow_connection,
+                        menu::read_menu_text,
+                        menu::refresh_menu,
+                        menu::submit_text,
+                        menu::show_menu_focus,
+                        menu::update_save_line,
+                    )
+                        .chain(),
+                    menu::show_saves,
                     celebrate::celebrate_steps.before(celebrate::fade_celebrations),
+                    celebrate::shield_labels.after(celebrate::fade_celebrations),
                     (
                         pointer::resolve_pointer,
                         pointer::apply_show_me,

@@ -83,6 +83,7 @@
 pub mod ageing;
 mod cleaning;
 mod litter;
+mod save;
 pub mod room_quality;
 pub mod summary;
 mod traffic;
@@ -126,6 +127,7 @@ pub struct GrimeMess;
 
 impl Plugin for GrimePlugin {
     fn build(&self, app: &mut App) {
+        ::save::SaveAppExt::add_save_section::<save::GrimeSection>(app);
         app.replicate::<Bin>()
             .replicate_resource::<Cleanliness>()
             // Each is registered by its own crate too; adding a message
@@ -147,7 +149,7 @@ impl Plugin for GrimePlugin {
                 FixedUpdate,
                 (
                     GrimeJobs.in_set(SimSet::Main).before(JobsSystems),
-                    GrimeMess.in_set(SimSet::Late).in_set(clock::SimStep::Books),
+                    GrimeMess.in_set(clock::SimStep::Books),
                 ),
             )
             .add_systems(

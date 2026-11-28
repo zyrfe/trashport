@@ -8,352 +8,34 @@
 
 #![allow(dead_code)]
 
+use std::hash::{DefaultHasher, Hash, Hasher};
+
 use bevy::prelude::*;
-use bevy_replicon::prelude::*;
-use sim::SimPlugins;
-use sim::build::ObjectIndex;
-use sim::protocol::build::{BuildCommand, FloorId, WallId};
+use sim::build::{ObjectIndex, ObjectKey};
+use sim::peons::Brain;
 use sim::protocol::clock::GameClock;
-use sim::protocol::coords::{Rotation, TilePos, TileRect};
 use sim::protocol::defs::GameData;
+use sim::protocol::economy::Stock;
 use sim::protocol::economy::{GoodKind, Ledger, LedgerPeriod, Money, RoomLedger, Wallet};
 use sim::protocol::grime::Cleanliness;
+use sim::protocol::guide::GuideState;
+use sim::protocol::jobs::JobSummary;
 use sim::protocol::jobs::StaffRole;
-use sim::protocol::peons::{StaffCommand, StaffId, StaffRoster};
+use sim::protocol::peons::StaffRoster;
+use sim::protocol::peons::{Peon, PeonMotion, PeonStatus};
+use sim::protocol::pests::{Nest, PestReport};
 use sim::protocol::profile::PortProfile;
-use sim::protocol::rooms::{Doorway, Room, RoomCommand, RoomId, RoomStatus, Side, bay_walls};
+use sim::protocol::research::ResearchState;
+use sim::protocol::rooms::{Room, RoomStatus};
+use sim::protocol::ships::Ship;
 use sim::protocol::ships::Traffic;
 use sim::protocol::wear::OutOfOrder;
-use sim::rooms::RoomMap;
+use sim::protocol::wear::WearReport;
+use sim::ships::Visit;
 
-pub fn server() -> App {
-    let mut app = App::new();
-    app.add_plugins((MinimalPlugins, SimPlugins));
-    app.finish();
-    app.cleanup();
-    app.update();
-    app
-}
-
-/// Sends one command from the server's own client and runs a frame.
-pub fn command<M: Message>(app: &mut App, message: M) {
-    app.world_mut().write_message(FromClient {
-        client_id: ClientId::Server,
-        message,
-    });
-    app.update();
-}
-
-/// Places an object, asserting it was built.
-pub fn place(app: &mut App, def: &str, x: i32, z: i32, turns: u8) {
-    assert!(
-        try_place(app, def, x, z, turns),
-        "{def} at ({x}, {z}) was built"
-    );
-}
-
-/// Places an object; says whether it was built.
-pub fn try_place(app: &mut App, def: &str, x: i32, z: i32, turns: u8) -> bool {
-    let before = app.world().resource::<ObjectIndex>().len();
-    command(
-        app,
-        BuildCommand::PlaceObject {
-            def: def.into(),
-            origin: TilePos::new(x, z, 0),
-            rotation: Rotation::quarter_turns(turns),
-        },
-    );
-    app.world().resource::<ObjectIndex>().len() > before
-}
-
-pub fn rect(x0: i32, z0: i32, x1: i32, z1: i32) -> TileRect {
-    TileRect::from_corners(TilePos::new(x0, z0, 0), TilePos::new(x1, z1, 0))
-}
-
-/// Hires one staff member of `role` and returns their id, if hired.
-pub fn hire(app: &mut App, role: StaffRole) -> Option<StaffId> {
-    let before = app.world().resource::<StaffRoster>().staff.len();
-    command(app, StaffCommand::Hire { role });
-    // The roster is published by the peons' tick; read the payroll's last id.
-    let mut query = app.world_mut().query::<&sim::peons::Staff>();
-    let world = app.world();
-    let hired = query.iter(world).count() > before;
-    hired
-        .then(|| query.iter(world).map(|staff| staff.id).max())
-        .flatten()
-}
-
-/// Puts a clerk or cook to work in `room`.
-pub fn assign(app: &mut App, staff: StaffId, room: RoomId) {
-    command(app, StaffCommand::Assign { staff, room });
-}
-
-/// The room at a tile.
-pub fn room_at(app: &App, x: i32, z: i32) -> RoomId {
-    app.world()
-        .resource::<RoomMap>()
-        .at(TilePos::new(x, z, 0))
-        .unwrap_or_else(|| panic!("a room at ({x}, {z})"))
-}
-
-pub fn designate(app: &mut App, kind: &str, rect: TileRect) {
-    command(
-        app,
-        RoomCommand::Designate {
-            rect,
-            kind: kind.into(),
-            name: None,
-        },
-    );
-}
-
-/// One tick, then a frame: with no player the game is paused, so the frame
-/// runs no ticks of its own, only what a frame does around them (rooms
-/// follow their staff and objects in `PostUpdate`).
-pub fn step(app: &mut App) {
-    app.world_mut().run_schedule(FixedUpdate);
-    app.update();
-}
-
-// ---------------------------------------------------------------------------
-// The standard ports
-
-/// A pad, a pump by its fuel socket, a tank and a drink cabinet by the
-/// crew ramp. The layout of `truck_stop.rs`.
-pub fn gas_station(app: &mut App) {
-    place(app, "landing_pad", 40, 40, 0);
-    place(app, "fuel_pump", 52, 43, 0);
-    place(app, "fuel_tank", 55, 36, 0);
-    place(app, "drink_cabinet", 35, 43, 1);
-}
-
-/// The gas station plus a food cabinet, a bench, a bin and a janitor.
-pub fn truck_stop(app: &mut App) {
-    gas_station(app);
-    place(app, "food_cabinet", 35, 46, 1);
-    place(app, "bench", 36, 50, 0);
-    place(app, "trash_bin", 37, 41, 0);
-    hire(app, StaffRole::Janitor);
-}
-
-/// The truck stop with nobody to clean it.
-pub fn truck_stop_unstaffed(app: &mut App) {
-    gas_station(app);
-    place(app, "food_cabinet", 35, 46, 1);
-    place(app, "bench", 36, 50, 0);
-    place(app, "trash_bin", 37, 41, 0);
-}
-
-/// The concourse and the north row of bays shared by both promenades: two
-/// pads with pumps and a tank, and a concourse running west from the first
-/// pad's crew ramp with open-fronted bays on its north side facing onto it
-/// (a shop, a diner, a snack bar, a lounge) and an enclosed restroom. The
-/// snack bar does the cabinets' work, so there are no loose ones. The diner
-/// and snack bar have a bin each, where their customers eat.
-fn promenade_row(app: &mut App) {
-    place(app, "landing_pad", 40, 40, 0);
-    place(app, "fuel_pump", 52, 43, 0);
-    place(app, "fuel_tank", 55, 36, 0);
-    place(app, "landing_pad", 40, 56, 0);
-    place(app, "fuel_pump", 52, 59, 0);
-    command(
-        app,
-        BuildCommand::PlaceFloor {
-            rect: rect(10, 38, 39, 49),
-            floor: FloorId(1),
-        },
-    );
-    let restroom = rect(34, 40, 37, 43);
-    for wall in bay_walls(
-        restroom,
-        WallId(1),
-        &[],
-        Some(Doorway {
-            side: Side::South,
-            offset: 1,
-            width: 1,
-        }),
-    ) {
-        command(app, wall);
-    }
-    for (kind, bay) in [
-        ("shop", rect(12, 38, 16, 43)),
-        ("diner", rect(17, 38, 23, 43)),
-        ("snack_bar", rect(24, 38, 27, 43)),
-        ("lounge", rect(28, 38, 32, 43)),
-        ("restroom", restroom),
-    ] {
-        designate(app, kind, bay);
-    }
-    // Shop: a counter near the front, shelves and a rack at the back.
-    place(app, "service_counter", 13, 41, 0);
-    place(app, "shop_shelf", 12, 38, 0);
-    place(app, "shop_shelf", 15, 38, 0);
-    place(app, "display_rack", 12, 40, 0);
-    place(app, "sign_shop", 16, 41, 0);
-    // Diner: grill at the back, counter, two tables, a plant.
-    place(app, "grill_unit", 17, 38, 0);
-    place(app, "service_counter", 18, 41, 0);
-    place(app, "table_set", 20, 38, 0);
-    place(app, "table_set", 20, 41, 0);
-    place(app, "planter", 23, 38, 0);
-    place(app, "trash_bin", 23, 41, 0);
-    // Snack bar: cabinets at the back, a counter in front, a bin.
-    place(app, "drink_cabinet", 24, 38, 0);
-    place(app, "food_cabinet", 26, 38, 0);
-    place(app, "service_counter", 25, 41, 0);
-    place(app, "trash_bin", 24, 42, 0);
-    // Lounge: a sofa, a bench, a plant and a jukebox.
-    place(app, "sofa", 28, 38, 0);
-    place(app, "bench", 31, 38, 0);
-    place(app, "planter", 32, 41, 0);
-    place(app, "jukebox", 30, 41, 0);
-    // Restroom: two toilets along the back, a sink.
-    place(app, "toilet_stall", 34, 40, 0);
-    place(app, "toilet_stall", 35, 40, 0);
-    place(app, "sink_unit", 37, 41, 0);
-    // Bins along the concourse.
-    place(app, "trash_bin", 20, 47, 0);
-    place(app, "trash_bin", 32, 47, 0);
-}
-
-/// Money a later port has saved up to build with, put in by the script.
-pub const PROMENADE_SAVINGS: Money = Money::credits(25_000);
-pub const GRAND_SAVINGS: Money = Money::credits(60_000);
-
-/// A small promenade: [`promenade_row`], staffed with a cook, two clerks
-/// and three janitors (and a technician from day 1, by the run).
-pub fn promenade(app: &mut App) {
-    app.world_mut().resource_mut::<Wallet>().balance += PROMENADE_SAVINGS;
-    promenade_row(app);
-    for role in [
-        StaffRole::Janitor,
-        StaffRole::Janitor,
-        StaffRole::Janitor,
-        StaffRole::Cook,
-        StaffRole::Clerk,
-        StaffRole::Clerk,
-    ] {
-        hire(app, role);
-    }
-}
-
-/// The promenade built but with its bays unstaffed: no cook or clerks, so
-/// the diner, snack bar and shop never open. Janitors as usual.
-pub fn promenade_unstaffed(app: &mut App) {
-    app.world_mut().resource_mut::<Wallet>().balance += PROMENADE_SAVINGS;
-    promenade_row(app);
-    for _ in 0..3 {
-        hire(app, StaffRole::Janitor);
-    }
-}
-
-/// The promenade with its bays staffed but nobody to clean.
-pub fn promenade_no_janitor(app: &mut App) {
-    app.world_mut().resource_mut::<Wallet>().balance += PROMENADE_SAVINGS;
-    promenade_row(app);
-    for role in [StaffRole::Cook, StaffRole::Clerk, StaffRole::Clerk] {
-        hire(app, role);
-    }
-}
-
-/// A grand promenade: the promenade's north row, a third pad and a second
-/// tank, and a south row across a wider concourse with a big diner (two
-/// grills, two counters, four tables), a second snack bar, a bigger shop,
-/// a second restroom and a staff room. Staffed with three cooks, five
-/// clerks and four janitors (and two technicians from day 1, by the run).
-pub fn grand_promenade(app: &mut App) {
-    app.world_mut().resource_mut::<Wallet>().balance += GRAND_SAVINGS;
-    promenade_row(app);
-    place(app, "landing_pad", 40, 72, 0);
-    place(app, "fuel_pump", 52, 75, 0);
-    place(app, "fuel_tank", 55, 52, 0);
-    // The concourse widens south, to a second row of bays facing north.
-    command(
-        app,
-        BuildCommand::PlaceFloor {
-            rect: rect(10, 50, 39, 61),
-            floor: FloorId(1),
-        },
-    );
-    let restroom = rect(34, 56, 37, 59);
-    for wall in bay_walls(
-        restroom,
-        WallId(1),
-        &[],
-        Some(Doorway {
-            side: Side::North,
-            offset: 1,
-            width: 1,
-        }),
-    ) {
-        command(app, wall);
-    }
-    for (kind, bay) in [
-        ("diner", rect(12, 56, 20, 61)),
-        ("snack_bar", rect(21, 56, 24, 61)),
-        ("shop", rect(25, 56, 30, 61)),
-        ("staff_room", rect(31, 56, 33, 61)),
-        ("restroom", restroom),
-    ] {
-        designate(app, kind, bay);
-    }
-    // Big diner: two grills at the back, two counters, four tables. The
-    // south row mirrors the north: backs at z 61, fronts facing north.
-    place(app, "grill_unit", 12, 61, 2);
-    place(app, "grill_unit", 14, 61, 2);
-    place(app, "service_counter", 12, 58, 2);
-    place(app, "service_counter", 15, 58, 2);
-    place(app, "table_set", 17, 60, 0);
-    place(app, "table_set", 19, 60, 0);
-    place(app, "table_set", 17, 57, 0);
-    place(app, "table_set", 19, 57, 0);
-    place(app, "sign_food", 16, 61, 0);
-    place(app, "trash_bin", 20, 56, 0);
-    // Second snack bar.
-    place(app, "drink_cabinet", 21, 61, 2);
-    place(app, "food_cabinet", 23, 61, 2);
-    place(app, "service_counter", 22, 58, 2);
-    place(app, "bar_stool", 21, 57, 0);
-    place(app, "trash_bin", 24, 57, 0);
-    // Bigger shop: three shelves and two racks.
-    place(app, "shop_shelf", 25, 61, 2);
-    place(app, "shop_shelf", 27, 61, 2);
-    place(app, "display_rack", 29, 61, 2);
-    place(app, "display_rack", 30, 61, 2);
-    place(app, "shop_shelf", 29, 58, 2);
-    place(app, "service_counter", 26, 58, 2);
-    place(app, "sign_shop", 25, 56, 0);
-    // Staff room.
-    place(app, "staff_locker", 31, 61, 2);
-    place(app, "sofa", 32, 61, 2);
-    // Second restroom.
-    place(app, "toilet_stall", 34, 59, 2);
-    place(app, "toilet_stall", 35, 59, 2);
-    place(app, "sink_unit", 37, 58, 2);
-    place(app, "trash_bin", 20, 53, 0);
-    place(app, "trash_bin", 32, 53, 0);
-    for role in [
-        StaffRole::Janitor,
-        StaffRole::Janitor,
-        StaffRole::Janitor,
-        StaffRole::Janitor,
-        StaffRole::Cook,
-        StaffRole::Cook,
-        StaffRole::Cook,
-        StaffRole::Clerk,
-        StaffRole::Clerk,
-        StaffRole::Clerk,
-        StaffRole::Clerk,
-    ] {
-        hire(app, role);
-    }
-    // A clerk on the big diner's front counter, so its cooks only cook.
-    if let Some(clerk) = hire(app, StaffRole::Clerk) {
-        let diner = room_at(app, 12, 56);
-        assign(app, clerk, diner);
-    }
-}
+// The standard ports and the commands that build them live in
+// `server::ports`, shared with the `slots` tool that saves them as bases.
+pub use server::ports::*;
 
 // ---------------------------------------------------------------------------
 // Runs
@@ -394,61 +76,6 @@ pub struct Run {
     /// Why reputation is what it is, at the end.
     pub reputation_terms: Vec<sim::protocol::profile::ReputationTerm>,
 }
-
-/// A port: a label, a script that builds it, and when technicians are
-/// hired (the day, and how many).
-#[derive(Clone, Copy)]
-pub struct Port {
-    pub label: &'static str,
-    pub build: fn(&mut App),
-    pub technicians: Option<(u64, usize)>,
-}
-
-pub const GAS_STATION: Port = Port {
-    label: "gas station",
-    build: gas_station,
-    technicians: Some((4, 1)),
-};
-pub const TRUCK_STOP: Port = Port {
-    label: "truck stop",
-    build: truck_stop,
-    technicians: Some((4, 1)),
-};
-pub const PROMENADE: Port = Port {
-    label: "promenade",
-    build: promenade,
-    technicians: Some((1, 1)),
-};
-pub const GRAND_PROMENADE: Port = Port {
-    label: "grand promenade",
-    build: grand_promenade,
-    technicians: Some((1, 2)),
-};
-
-/// The gas station with nobody to mend it: no technician, ever.
-pub const GAS_STATION_NO_TECHNICIAN: Port = Port {
-    label: "gas station, no technician",
-    build: gas_station,
-    technicians: None,
-};
-/// The truck stop with no janitor (a technician from day 4 as usual).
-pub const TRUCK_STOP_NO_JANITOR: Port = Port {
-    label: "truck stop, no janitor",
-    build: truck_stop_unstaffed,
-    technicians: Some((4, 1)),
-};
-/// The promenade with its bays built and nobody to serve in them.
-pub const PROMENADE_UNSTAFFED: Port = Port {
-    label: "promenade, unstaffed bays",
-    build: promenade_unstaffed,
-    technicians: Some((1, 1)),
-};
-/// The promenade with its bays staffed and nobody to clean.
-pub const PROMENADE_NO_JANITOR: Port = Port {
-    label: "promenade, no janitors",
-    build: promenade_no_janitor,
-    technicians: Some((1, 1)),
-};
 
 /// Runs `port` for `days` game days and returns the books.
 pub fn run(port: Port, days: u64) -> Run {
@@ -752,4 +379,120 @@ pub fn days_or(default: u64) -> u64 {
         .ok()
         .and_then(|d| d.parse().ok())
         .unwrap_or(default)
+}
+
+// ---------------------------------------------------------------------------
+// Comparing runs
+
+/// Everything compared between runs at the end of a day.
+#[derive(Debug, PartialEq)]
+pub struct Snapshot {
+    pub tick: u64,
+    pub wallet: Money,
+    pub ledger: Ledger,
+    pub traffic: Traffic,
+    pub rooms: Vec<(u32, RoomLedger)>,
+    pub stocks: Vec<(Option<ObjectKey>, Stock)>,
+    pub peons: Vec<(u64, String, String, Option<u64>, [u32; 3], PeonStatus)>,
+    pub ships: Vec<(u64, Ship)>,
+    pub reputation: u32,
+    pub cleanliness: Option<Cleanliness>,
+    pub jobs: Option<JobSummary>,
+    pub research: Option<ResearchState>,
+    pub guide: Option<GuideState>,
+    /// Every nest, by tile.
+    pub nests: Vec<Nest>,
+    pub wear: Option<WearReport>,
+    pub pests: Option<PestReport>,
+    pub profile: Option<PortProfile>,
+}
+
+pub fn snapshot(app: &mut App) -> Snapshot {
+    let world = app.world_mut();
+    let mut rooms: Vec<(u32, RoomLedger)> = world
+        .query::<(&Room, &RoomLedger)>()
+        .iter(world)
+        .map(|(room, books)| (room.id.0, books.clone()))
+        .collect();
+    rooms.sort_by_key(|(id, _)| *id);
+    // Keyed by what does not depend on entity ids: where objects stand,
+    // and the order peons and ships came in.
+    let mut stocks: Vec<(Option<ObjectKey>, Stock)> = world
+        .query::<(Entity, &Stock)>()
+        .iter(world)
+        .map(|(entity, stock)| (world.resource::<ObjectIndex>().key(entity), stock.clone()))
+        .collect();
+    stocks.sort_by_key(|(key, _)| *key);
+    let ship_serial = |world: &World, ship: Entity| world.get::<Visit>(ship).map(|v| v.serial);
+    let mut peons: Vec<(u64, String, String, Option<u64>, [u32; 3], PeonStatus)> = world
+        .query::<(&Peon, &Brain, &PeonMotion, &PeonStatus)>()
+        .iter(world)
+        .map(|(peon, brain, motion, status)| {
+            let pos = motion.pos.to_array().map(f32::to_bits);
+            let ship = peon.role.ship().and_then(|ship| ship_serial(world, ship));
+            (
+                brain.serial,
+                peon.species.clone(),
+                peon.name.clone(),
+                ship,
+                pos,
+                *status,
+            )
+        })
+        .collect();
+    peons.sort_by_key(|(serial, ..)| *serial);
+    let mut ships: Vec<(u64, Ship)> = world
+        .query::<(&Visit, &Ship)>()
+        .iter(world)
+        .map(|(visit, ship)| {
+            let mut ship = ship.clone();
+            // The pad is named by entity; where it stands is in `berth`.
+            ship.pad = Entity::PLACEHOLDER;
+            (visit.serial, ship)
+        })
+        .collect();
+    ships.sort_by_key(|(serial, _)| *serial);
+    let mut nests: Vec<Nest> = world.query::<&Nest>().iter(world).cloned().collect();
+    nests.sort_by(|a, b| (a.tile, &a.pest).cmp(&(b.tile, &b.pest)));
+    Snapshot {
+        tick: world.resource::<GameClock>().tick,
+        wallet: world.resource::<Wallet>().balance,
+        ledger: world.resource::<Ledger>().clone(),
+        traffic: world.resource::<Traffic>().clone(),
+        rooms,
+        stocks,
+        peons,
+        ships,
+        reputation: world.resource::<PortProfile>().reputation.to_bits(),
+        cleanliness: world.get_resource::<Cleanliness>().cloned(),
+        jobs: world.get_resource::<JobSummary>().cloned(),
+        research: world.get_resource::<ResearchState>().cloned(),
+        guide: world.get_resource::<GuideState>().cloned(),
+        nests,
+        wear: world.get_resource::<WearReport>().cloned(),
+        pests: world.get_resource::<PestReport>().cloned(),
+        profile: world.get_resource::<PortProfile>().cloned(),
+    }
+}
+
+/// A digest of every peon's position and doings, and the wallet.
+pub fn digest(app: &mut App) -> u64 {
+    let world = app.world_mut();
+    let mut peons: Vec<(u64, [u32; 3], u8, u8)> = world
+        .query::<(&Brain, &PeonMotion, &PeonStatus)>()
+        .iter(world)
+        .map(|(brain, motion, status)| {
+            (
+                brain.serial,
+                motion.pos.to_array().map(f32::to_bits),
+                status.activity as u8,
+                status.satisfaction,
+            )
+        })
+        .collect();
+    peons.sort();
+    let mut hasher = DefaultHasher::new();
+    peons.hash(&mut hasher);
+    world.resource::<Wallet>().balance.0.hash(&mut hasher);
+    hasher.finish()
 }

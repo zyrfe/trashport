@@ -13,3 +13,4 @@ net.workspace = true
 bevy.workspace = true
 bevy_replicon.workspace = true
 serde.workspace = true
+save.workspace = true

@@ -1,7 +1,7 @@
 use protocol::economy::{GoodKind, LedgerPeriod, StockSlot};
 use protocol::guide::{
-    BuildTool, ChapterDef, GuideCondition, GuideDefs, HudPanel, InspectorControl,
-    ObjectSelector, PointerDef, StepDef,
+    BuildTool, ChapterDef, GuideCondition, GuideDefs, HudPanel, InspectorControl, ObjectSelector,
+    PointerDef, StepDef,
 };
 use protocol::jobs::StaffRole;
 use protocol::peons::{RosterEntry, StaffId, StaffState};
@@ -117,8 +117,16 @@ fn repository_guide_is_sound() {
     for scenario in ["empty", "inherited_station"] {
         let guide = Guide::new(&data, scenario);
         let state = guide.snapshot(&data);
-        assert_eq!(state.chapters.len(), data.guide.chapters.len(), "{scenario}");
-        assert!(state.steps.len() >= 10, "{scenario}: {} steps", state.steps.len());
+        assert_eq!(
+            state.chapters.len(),
+            data.guide.chapters.len(),
+            "{scenario}"
+        );
+        assert!(
+            state.steps.len() >= 10,
+            "{scenario}: {} steps",
+            state.steps.len()
+        );
     }
 }
 
@@ -128,7 +136,13 @@ fn objective_conditions_use_the_profile() {
     let served = GuideCondition::Objective(Objective::ShipsServed(3));
     assert!(!w.met(&served));
     let judged = rules::judge(&served, &w.facts(), None);
-    assert_eq!(judged.progress, Some(StepProgress { current: 0.0, target: 3.0 }));
+    assert_eq!(
+        judged.progress,
+        Some(StepProgress {
+            current: 0.0,
+            target: 3.0
+        })
+    );
     w.profile.stats = PortStats {
         ships_served: 3,
         ..default()
@@ -186,10 +200,17 @@ fn stock_conditions() {
         factor: 1.2,
     };
     assert!(!w.met(&priced), "no drinks at all");
-    w.objects.push(object("drink_cabinet", 1, dear, false, true));
+    w.objects
+        .push(object("drink_cabinet", 1, dear, false, true));
     let judged = rules::judge(&priced, &w.facts(), None);
     assert!(!judged.met);
-    assert_eq!(judged.progress, Some(StepProgress { current: 1.0, target: 2.0 }));
+    assert_eq!(
+        judged.progress,
+        Some(StepProgress {
+            current: 1.0,
+            target: 2.0
+        })
+    );
     let cheap = Some(Stock {
         slots: vec![
             slot("sludge_fizz", 5, fair("sludge_fizz").scaled(1.2), true),
@@ -241,7 +262,13 @@ fn cleanliness_reach_and_research() {
     w.cleanliness.rating = 52;
     let judged = rules::judge(&clean, &w.facts(), None);
     assert!(!judged.met);
-    assert_eq!(judged.progress, Some(StepProgress { current: 52.0, target: 70.0 }));
+    assert_eq!(
+        judged.progress,
+        Some(StepProgress {
+            current: 52.0,
+            target: 70.0
+        })
+    );
     w.cleanliness.rating = 70;
     assert!(w.met(&clean));
 
@@ -253,7 +280,13 @@ fn cleanliness_reach_and_research() {
     ];
     let judged = rules::judge(&reach, &w.facts(), None);
     assert!(!judged.met);
-    assert_eq!(judged.progress, Some(StepProgress { current: 1.0, target: 2.0 }));
+    assert_eq!(
+        judged.progress,
+        Some(StepProgress {
+            current: 1.0,
+            target: 2.0
+        })
+    );
     w.objects[1].reachable = true;
     assert!(w.met(&reach));
 
@@ -305,7 +338,13 @@ fn class_traffic_profit_time_and_combinations() {
     let all = GuideCondition::All(vec![truck_stop.clone(), GuideCondition::Cleanliness(101)]);
     let judged = rules::judge(&all, &w.facts(), None);
     assert!(!judged.met);
-    assert_eq!(judged.progress, Some(StepProgress { current: 1.0, target: 2.0 }));
+    assert_eq!(
+        judged.progress,
+        Some(StepProgress {
+            current: 1.0,
+            target: 2.0
+        })
+    );
     let any = GuideCondition::Any(vec![truck_stop, GuideCondition::Cleanliness(101)]);
     assert!(w.met(&any));
 }
@@ -324,11 +363,15 @@ fn pointers_resolve_to_objects() {
     };
     let pointer = |def: PointerDef| rules::resolve(&def, &facts);
     assert_eq!(
-        pointer(PointerDef::Object(ObjectSelector::Unreachable("drink_cabinet".into()))),
+        pointer(PointerDef::Object(ObjectSelector::Unreachable(
+            "drink_cabinet".into()
+        ))),
         at(0)
     );
     assert_eq!(
-        pointer(PointerDef::Object(ObjectSelector::Reachable("drink_cabinet".into()))),
+        pointer(PointerDef::Object(ObjectSelector::Reachable(
+            "drink_cabinet".into()
+        ))),
         at(4)
     );
     assert_eq!(pointer(PointerDef::Object(ObjectSelector::Broken)), at(8));
@@ -422,7 +465,10 @@ fn chapters_open_in_order_and_steps_finish_at_once_when_already_true() {
     small_guide(&mut w);
     w.cleanliness.rating = 90;
     let mut guide = Guide::new(&w.data, "empty");
-    assert!(guide.step("only_inherited").is_none(), "tagged for another scenario");
+    assert!(
+        guide.step("only_inherited").is_none(),
+        "tagged for another scenario"
+    );
     let snapshot = guide.snapshot(&w.data);
     assert_eq!(snapshot.steps.len(), 4);
     assert!(snapshot.step("only_inherited").is_none());
@@ -430,7 +476,11 @@ fn chapters_open_in_order_and_steps_finish_at_once_when_already_true() {
     guide.advance(&w.data.clone(), &w.facts());
     assert_eq!(state_of(&guide, "a"), StepState::Active);
     assert_eq!(state_of(&guide, "b"), StepState::Locked, "needs a first");
-    assert_eq!(state_of(&guide, "c"), StepState::Locked, "chapter two waits");
+    assert_eq!(
+        state_of(&guide, "c"),
+        StepState::Locked,
+        "chapter two waits"
+    );
 
     // Hiring finishes a; b is already true and is done in the same update.
     hire(&mut w, StaffRole::Janitor);
@@ -438,8 +488,16 @@ fn chapters_open_in_order_and_steps_finish_at_once_when_already_true() {
     guide.advance(&data, &w.facts());
     assert_eq!(state_of(&guide, "a"), StepState::Done);
     assert_eq!(state_of(&guide, "b"), StepState::Done);
-    assert_eq!(state_of(&guide, "c"), StepState::Active, "chapter two opens");
-    assert_eq!(state_of(&guide, "d"), StepState::Locked, "waits for its `when`");
+    assert_eq!(
+        state_of(&guide, "c"),
+        StepState::Active,
+        "chapter two opens"
+    );
+    assert_eq!(
+        state_of(&guide, "d"),
+        StepState::Locked,
+        "waits for its `when`"
+    );
     let paid: Vec<&str> = guide.unpaid.iter().map(|(id, _)| id.as_str()).collect();
     assert_eq!(paid, ["a", "b"]);
     let announced: Vec<String> = guide.announce.iter().map(|m| m.step.clone()).collect();
@@ -453,7 +511,11 @@ fn chapters_open_in_order_and_steps_finish_at_once_when_already_true() {
 
     w.traffic.held = 1;
     guide.advance(&data, &w.facts());
-    assert_eq!(state_of(&guide, "d"), StepState::Done, "opened and already true");
+    assert_eq!(
+        state_of(&guide, "d"),
+        StepState::Done,
+        "opened and already true"
+    );
     assert!(!guide.finished());
     w.research = ResearchState {
         benches: 1,
@@ -561,7 +623,9 @@ fn bad_guides_fail_validation() {
         "unknown scenario `mars`",
     );
     fails(
-        Box::new(|d| d.guide.steps[0].pointer = PointerDef::BuildTool(BuildTool::Object("x".into()))),
+        Box::new(|d| {
+            d.guide.steps[0].pointer = PointerDef::BuildTool(BuildTool::Object("x".into()))
+        }),
         "unknown object `x`",
     );
     fails(

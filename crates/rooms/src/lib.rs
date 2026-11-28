@@ -46,6 +46,7 @@ pub mod commands;
 pub mod follow;
 pub mod map;
 pub mod registry;
+mod save;
 pub mod shape;
 pub mod status;
 
@@ -90,6 +91,7 @@ impl Plugin for RoomsPlugin {
         {
             panic!("assets/data/rooms.ron: {err}");
         }
+        ::save::SaveAppExt::add_save_section::<save::RoomsSection>(app);
         app.init_resource::<RoomMap>()
             .init_resource::<RoomIndex>()
             .init_resource::<Rooms>()

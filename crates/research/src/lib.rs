@@ -36,6 +36,7 @@
 
 pub mod money;
 pub mod rules;
+mod save;
 pub mod tuning;
 
 use std::collections::{BTreeMap, HashMap};
@@ -44,7 +45,6 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy_replicon::prelude::*;
 use build::{BuildChange, BuildRequest};
-use clock::SimSet;
 use net::is_server;
 use protocol::build::PlacedObject;
 use protocol::clock::{GameClock, TICKS_PER_DAY};
@@ -63,7 +63,7 @@ use rooms::{RoomAction, RoomRequest, Rooms};
 
 pub struct ResearchPlugin;
 
-/// The research systems in [`SimSet::Late`]. The profile crate runs its
+/// The research systems in [`clock::SimSet::Late`]. The profile crate runs its
 /// own before these.
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ResearchSystems;
@@ -74,6 +74,7 @@ impl Plugin for ResearchPlugin {
         if !app.world().contains_resource::<ResearchRules>() {
             app.insert_resource(ResearchRules::from_env());
         }
+        ::save::SaveAppExt::add_save_section::<save::ResearchSection>(app);
         app.replicate_resource::<ResearchState>()
             .replicate_resource::<Modifiers>()
             .replicate_resource::<PortCapabilities>()
@@ -84,6 +85,7 @@ impl Plugin for ResearchPlugin {
             // Registered by the rooms crate too; either may come first.
             .add_message::<SetRoomQuality>()
             .init_resource::<Lab>()
+            .init_resource::<QualitySent>()
             .add_observer(refuse_locked_objects)
             .add_observer(refuse_locked_rooms)
             .add_systems(Startup, open_lab.run_if(is_server))
@@ -97,7 +99,6 @@ impl Plugin for ResearchPlugin {
             .configure_sets(
                 FixedUpdate,
                 ResearchSystems
-                    .in_set(SimSet::Late)
                     .in_set(clock::SimStep::Standing),
             )
             .add_systems(
@@ -154,7 +155,7 @@ impl ResearchRules {
 
 /// The authoritative research state, server only. Published to the
 /// replicated [`ResearchState`] at [`tuning::PUBLISH_TICKS`] and on change.
-#[derive(Resource, Debug, Default)]
+#[derive(Resource, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Lab {
     pub funding: Funding,
     /// Points banked, not yet in a project.
@@ -650,9 +651,10 @@ fn refuse_locked_rooms(
     }
 }
 
-/// What research's room quality has been sent to each room.
-#[derive(Default)]
-struct QualitySent(HashMap<RoomId, i16>);
+/// What research's room quality has been sent to each room. Server only; a
+/// resource so a save keeps it.
+#[derive(Resource, Default)]
+pub(crate) struct QualitySent(pub(crate) HashMap<RoomId, i16>);
 
 /// Feeds research's quality points to every room of a type a completed
 /// project improves, when a room is new, changes type, or research changes.
@@ -661,7 +663,7 @@ fn feed_room_quality(
     lab: Res<Lab>,
     rooms: Option<Res<Rooms>>,
     mut quality: MessageWriter<SetRoomQuality>,
-    mut sent: Local<QualitySent>,
+    mut sent: ResMut<QualitySent>,
 ) {
     let Some(rooms) = rooms else {
         return;

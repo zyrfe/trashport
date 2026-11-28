@@ -39,9 +39,10 @@ pub(crate) fn fit_bin(
 }
 
 /// Rubbish someone is still holding.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Rubbish {
     /// Who has it. `None` drops it at `at`.
+    #[serde(with = "protocol::save::entity_opt")]
     pub buyer: Option<Entity>,
     /// Where it was bought.
     pub at: TilePos,

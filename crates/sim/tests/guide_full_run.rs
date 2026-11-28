@@ -73,7 +73,11 @@ fn the_whole_guide_in_a_few_days() {
     let mut lowest = start;
     let mut seen_at: Vec<(String, u64)> = Vec::new();
     while !guide(&app).finished {
-        assert!(now(&app) < limit, "the guide is not done after eight days: {:?}", guide(&app));
+        assert!(
+            now(&app) < limit,
+            "the guide is not done after eight days: {:?}",
+            guide(&app)
+        );
         // Act on each active step once, a game hour after it shows, when it
         // can be afforded.
         let active: Vec<String> = guide(&app).active().map(|s| s.id.clone()).collect();
@@ -81,7 +85,10 @@ fn the_whole_guide_in_a_few_days() {
             if !seen_at.iter().any(|(seen, _)| seen == &id) {
                 seen_at.push((id.clone(), now(&app)));
             }
-            let shown = seen_at.iter().find(|(seen, _)| seen == &id).map_or(0, |(_, t)| *t);
+            let shown = seen_at
+                .iter()
+                .find(|(seen, _)| seen == &id)
+                .map_or(0, |(_, t)| *t);
             if now(&app) < shown + READ_TICKS {
                 continue;
             }
@@ -100,7 +107,12 @@ fn the_whole_guide_in_a_few_days() {
     }
     let clock = app.world().resource::<GameClock>().clone();
     let days = clock.tick as f64 / TICKS_PER_DAY as f64;
-    eprintln!("the guide took {days:.2} game days, to day {} {:02}:{:02}", clock.day(), clock.hour(), clock.minute());
+    eprintln!(
+        "the guide took {days:.2} game days, to day {} {:02}:{:02}",
+        clock.day(),
+        clock.hour(),
+        clock.minute()
+    );
     for (id, tick) in &done_at {
         eprintln!(
             "  {:<14} done at tick {:>5} (day {:.2})",
@@ -129,7 +141,10 @@ fn the_whole_guide_in_a_few_days() {
         .map(|(r, s)| (r.clone(), s.clone()))
         .collect();
     for (room, status) in &rooms {
-        eprintln!("  room {} ({}): working {}", room.name, room.kind, status.working);
+        eprintln!(
+            "  room {} ({}): working {}",
+            room.name, room.kind, status.working
+        );
     }
 
     // Every step done, none skipped, every reward paid once.
@@ -138,11 +153,19 @@ fn the_whole_guide_in_a_few_days() {
     let rewards: Money = state.steps.iter().map(|s| s.reward).sum();
     assert_eq!(ledger.all_time.rewards, rewards, "each reward booked once");
     assert!(profile.class.0 >= 1, "a Truck Stop");
-    assert!(rooms.iter().any(|(r, s)| r.kind == "snack_bar" && s.working));
+    assert!(
+        rooms
+            .iter()
+            .any(|(r, s)| r.kind == "snack_bar" && s.working)
+    );
     assert!(
         (2.0..=5.5).contains(&days),
         "the guide should take three to five game days, took {days:.2}"
     );
     assert!(lowest > Money::ZERO, "never broke");
-    assert_eq!(wallet(&app) - start, ledger.all_time.net_cash(), "every credit is in the books");
+    assert_eq!(
+        wallet(&app) - start,
+        ledger.all_time.net_cash(),
+        "every credit is in the books"
+    );
 }

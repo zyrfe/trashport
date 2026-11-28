@@ -172,9 +172,9 @@ impl ObjectSelector {
     /// The object id it names, if it names one.
     pub fn object(&self) -> Option<&str> {
         match self {
-            ObjectSelector::Of(id) | ObjectSelector::Reachable(id) | ObjectSelector::Unreachable(id) => {
-                Some(id)
-            }
+            ObjectSelector::Of(id)
+            | ObjectSelector::Reachable(id)
+            | ObjectSelector::Unreachable(id) => Some(id),
             ObjectSelector::Broken | ObjectSelector::Stocking(_) => None,
         }
     }
@@ -254,9 +254,13 @@ pub enum GuidePointer {
     #[default]
     Nothing,
     /// The placed object covering this tile (the tile carries the level).
-    Object { tile: TilePos },
+    Object {
+        tile: TilePos,
+    },
     /// Any object of this id in `objects.ron`: every drink cabinet.
-    ObjectKind { object: String },
+    ObjectKind {
+        object: String,
+    },
     Panel(HudPanel),
     BuildTool(BuildTool),
     /// A control in the inspector. `object` is a tile of the object to

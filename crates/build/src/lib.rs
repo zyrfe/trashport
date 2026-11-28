@@ -30,6 +30,7 @@ use protocol::feedback::CommandRejected;
 use protocol::players::{Player, PlayerId};
 use protocol::site::Site;
 
+mod save;
 mod stairs;
 
 pub use stairs::{StairsRef, StairsRejection, check_stairs_placement, check_stairs_removal};
@@ -43,6 +44,7 @@ pub struct BuildPlugin;
 
 impl Plugin for BuildPlugin {
     fn build(&self, app: &mut App) {
+        ::save::SaveAppExt::add_save_section::<save::BuildSection>(app);
         app.init_resource::<ObjectIndex>()
             .replicate::<PlacedObject>()
             .add_client_message::<BuildCommand>(Channel::Ordered)

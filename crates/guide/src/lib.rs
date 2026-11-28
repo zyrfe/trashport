@@ -25,18 +25,18 @@
 //!   one nobody books is held and offered again each update. Every client
 //!   hears a [`GuideStepCompleted`].
 //! - **Skipping.** [`GuideCommand`]s from any player, applied in the frame
-//!   after research commands and published at once. A skipped step pays
+//!   between staff and research commands and published at once. A skipped step pays
 //!   nothing, even if reopened and done later.
 //! - **Retiring.** Once every step is done or skipped the guide is
 //!   `finished` and stops checking; the port's class objectives take over.
 
 pub mod rules;
+mod save;
 pub mod tuning;
 
 use bevy::prelude::*;
 use bevy_replicon::prelude::*;
 use build::ObjectIndex;
-use clock::SimSet;
 use content::ModelMetas;
 use nav::NavGrid;
 use net::is_server;
@@ -62,12 +62,13 @@ use rules::{Facts, ObjectFact};
 
 pub struct GuidePlugin;
 
-/// The guide's update in [`SimSet::Late`], after research.
+/// The guide's update in [`clock::SimSet::Late`], after research.
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct GuideSystems;
 
 impl Plugin for GuidePlugin {
     fn build(&self, app: &mut App) {
+        ::save::SaveAppExt::add_save_section::<save::GuideSection>(app);
         app.replicate_resource::<GuideState>()
             .add_client_message::<GuideCommand>(Channel::Ordered)
             .add_server_message::<GuideStepCompleted>(Channel::Ordered)
@@ -76,18 +77,21 @@ impl Plugin for GuidePlugin {
                 PostStartup,
                 open_guide
                     .after(scenario::ScenarioSystems)
+                    .after(::save::LoadSystems)
                     .run_if(is_server),
             )
             .add_systems(
                 Update,
+                // Between staff and research commands: every command step
+                // that can refuse a command writes the same rejections.
                 receive_guide_commands
-                    .after(clock::CommandStep::Research)
+                    .after(clock::CommandStep::Staff)
+                    .before(clock::CommandStep::Research)
                     .run_if(is_server),
             )
             .configure_sets(
                 FixedUpdate,
                 GuideSystems
-                    .in_set(SimSet::Late)
                     .in_set(clock::SimStep::Standing)
                     .after(ResearchSystems),
             )
@@ -99,7 +103,7 @@ impl Plugin for GuidePlugin {
 // State
 
 /// One step of this game's guide, server side.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct StepRecord {
     pub id: String,
     /// Index in `guide.ron`'s steps.
@@ -116,7 +120,7 @@ pub struct StepRecord {
 }
 
 /// The authoritative guide, server only. Published to [`GuideState`].
-#[derive(Resource, Debug, Default)]
+#[derive(Resource, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Guide {
     /// The game has a guide.
     pub enabled: bool,
@@ -224,7 +228,11 @@ impl Guide {
                     if let Some(progress) = record.progress.as_mut() {
                         progress.current = progress.target;
                     }
-                    let reward = if record.forfeit { Money::ZERO } else { def.reward };
+                    let reward = if record.forfeit {
+                        Money::ZERO
+                    } else {
+                        def.reward
+                    };
                     if reward > Money::ZERO {
                         self.unpaid.push((record.id.clone(), reward));
                     }
@@ -299,7 +307,11 @@ impl Guide {
                     hint: def.hint.clone(),
                     state: record.state,
                     progress: record.progress,
-                    reward: if record.forfeit { Money::ZERO } else { def.reward },
+                    reward: if record.forfeit {
+                        Money::ZERO
+                    } else {
+                        def.reward
+                    },
                     pointer: if record.state == StepState::Active {
                         record.pointer.clone()
                     } else {
@@ -337,6 +349,14 @@ fn skip(record: &mut StepRecord) {
 
 /// Opens the guide once the scenario is applied, if the game has one.
 fn open_guide(world: &mut World) {
+    // A loaded game has its guide already, or had none.
+    if world.contains_resource::<::save::Loaded>()
+        || world
+            .get_resource::<Guide>()
+            .is_some_and(|guide| guide.enabled)
+    {
+        return;
+    }
     let choice = world
         .get_resource::<scenario::StartingScenario>()
         .cloned()
@@ -419,7 +439,14 @@ fn update_guide(world: &mut World) {
         .last_update
         .is_none_or(|last| now >= last + tuning::UPDATE_TICKS);
     let idle = guide.dismissed || guide.finished();
-    if due && !idle {
+    if !due || idle {
+        // Rewards nobody has booked yet are offered again.
+        if !guide.unpaid.is_empty() {
+            pay_and_announce(world);
+        }
+        return;
+    }
+    {
         let objects = object_facts(world);
         world.resource_scope(|world, mut guide: Mut<Guide>| {
             let data = world.resource::<GameData>();
@@ -458,10 +485,8 @@ fn pay_and_announce(world: &mut World) {
     }
     let mut still_unpaid = Vec::new();
     for (step, reward) in unpaid {
-        let outcome = research::money::request(
-            world,
-            MoneyRequest::grant(reward, MoneyReason::GuideReward),
-        );
+        let outcome =
+            research::money::request(world, MoneyRequest::grant(reward, MoneyReason::GuideReward));
         if outcome != MoneyOutcome::Paid {
             still_unpaid.push((step, reward));
         }

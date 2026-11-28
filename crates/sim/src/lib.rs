@@ -27,6 +27,7 @@ pub use pests;
 pub use profile;
 pub use research;
 pub use rooms;
+pub use save;
 pub use scenario;
 pub use guide;
 pub use protocol;
@@ -44,6 +45,7 @@ impl PluginGroup for SimPlugins {
             .add(content::ContentPlugin::default())
             .add(net::NetPlugin::default())
             .add(clock::ClockPlugin)
+            .add(save::SavePlugin)
             .add(grid::GridPlugin::default())
             .add(build::BuildPlugin)
             .add(rooms::RoomsPlugin)

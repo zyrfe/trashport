@@ -54,7 +54,7 @@ pub struct SaleRefunded {
 #[derive(Resource, Debug, Default)]
 pub struct Served {
     pub day: u64,
-    seen: HashSet<(RoomId, Entity)>,
+    pub(crate) seen: HashSet<(RoomId, Entity)>,
 }
 
 impl Served {
@@ -162,8 +162,9 @@ pub(crate) fn book_room_sales(
 }
 
 /// Wages run up per room since they were last booked, in hundredths.
-#[derive(Default)]
-pub(crate) struct WagesOwed(HashMap<RoomId, f64>);
+/// Server only; a resource so a save keeps it.
+#[derive(Resource, Default, Debug)]
+pub(crate) struct WagesOwed(pub(crate) HashMap<RoomId, f64>);
 
 /// Wage per tick, in hundredths, of every room's assigned staff.
 pub fn assigned_wages(roster: &StaffRoster) -> HashMap<RoomId, f64> {
@@ -187,7 +188,7 @@ pub(crate) fn accrue_room_wages(
     roster: Option<Res<StaffRoster>>,
     rooms: Option<Res<Rooms>>,
     mut ledgers: Query<&mut RoomLedger>,
-    mut owed: Local<WagesOwed>,
+    mut owed: ResMut<WagesOwed>,
 ) {
     if let Some(roster) = roster.as_deref() {
         for (room, per_tick) in assigned_wages(roster) {

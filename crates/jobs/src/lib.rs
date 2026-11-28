@@ -23,6 +23,7 @@
 //! Tuning values are in [`tuning`].
 
 mod board;
+mod save;
 pub mod tuning;
 
 use bevy::prelude::*;
@@ -45,6 +46,7 @@ pub struct JobsSystems;
 
 impl Plugin for JobsPlugin {
     fn build(&self, app: &mut App) {
+        ::save::SaveAppExt::add_save_section::<save::JobsSection>(app);
         app.init_resource::<JobBoard>()
             .add_message::<JobFinished>()
             .replicate_resource::<JobSummary>()
@@ -68,7 +70,6 @@ impl Plugin for JobsPlugin {
                 FixedUpdate,
                 (send_finished, publish_summary)
                     .chain()
-                    .in_set(SimSet::Late)
                     .in_set(clock::SimStep::Books),
             );
     }

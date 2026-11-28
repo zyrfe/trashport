@@ -193,7 +193,10 @@ fn the_empty_lot_is_as_it_always_was() {
     assert_eq!(info.id, "empty");
     assert!(info.applied);
     assert!(!info.intro.is_empty(), "the empty lot has its introduction");
-    assert!(world.get_resource::<GuideState>().is_none(), "no guide by default");
+    assert!(
+        world.get_resource::<GuideState>().is_none(),
+        "no guide by default"
+    );
     // The empty lot with the guide is still empty.
     let app = started(StartingScenario::empty_lot(), |_| {});
     assert_eq!(app.world().resource::<ObjectIndex>().len(), 0);
@@ -202,7 +205,10 @@ fn the_empty_lot_is_as_it_always_was() {
 
 #[test]
 fn every_kind_of_starting_condition() {
-    let mut app = started(StartingScenario::new_game("sampler").with_guide(false), with_sampler);
+    let mut app = started(
+        StartingScenario::new_game("sampler").with_guide(false),
+        with_sampler,
+    );
     let data = app.world().resource::<GameData>().clone();
     assert_eq!(app.world().resource::<ObjectIndex>().len(), 4);
     assert_eq!(app.world().resource::<Grid>().count(Layer::Floor), 24);
@@ -213,7 +219,10 @@ fn every_kind_of_starting_condition() {
     let stock = app.world().get::<Stock>(cabinet).unwrap();
     let fizz = stock.slot("sludge_fizz").unwrap();
     assert_eq!(fizz.units, 7);
-    assert_eq!(fizz.price, data.good("sludge_fizz").unwrap().fair_price.scaled(2.0));
+    assert_eq!(
+        fizz.price,
+        data.good("sludge_fizz").unwrap().fair_price.scaled(2.0)
+    );
     assert!(!fizz.auto_restock);
     let nectar = stock.slot("nebula_nectar").unwrap();
     assert_eq!(nectar.units, 0, "left as a new cabinet has it");
@@ -230,13 +239,23 @@ fn every_kind_of_starting_condition() {
             assert!((90..=110).contains(&grime), "grime {grime} at ({x}, {z})");
         }
     }
-    assert_eq!(fields.get(FieldKind::Grime, at(&app, 5, 3)), 0, "outside the rectangle");
+    assert_eq!(
+        fields.get(FieldKind::Grime, at(&app, 5, 3)),
+        0,
+        "outside the rectangle"
+    );
     let littered = fields.count(FieldKind::Litter);
-    assert!((4..=16).contains(&littered), "litter on {littered} of 15 tiles");
+    assert!(
+        (4..=16).contains(&littered),
+        "litter on {littered} of 15 tiles"
+    );
     assert_eq!(fields.total(FieldKind::Litter), littered as u64 * 3);
 
     // A bin's fill.
-    assert_eq!(app.world().get::<Bin>(entity_at(&app, 5, 3)).unwrap().fill, 9);
+    assert_eq!(
+        app.world().get::<Bin>(entity_at(&app, 5, 3)).unwrap().fill,
+        9
+    );
 
     // Wear, and a breakdown with its reason.
     assert_eq!(app.world().get::<Condition>(cabinet).unwrap().wear, 45);
@@ -266,10 +285,17 @@ fn every_kind_of_starting_condition() {
 
     // Staff on the payroll, free: the wallet is the scenario's and the
     // books are empty before the first tick.
-    assert_eq!(app.world().resource::<Wallet>().balance, Money::credits(1234));
+    assert_eq!(
+        app.world().resource::<Wallet>().balance,
+        Money::credits(1234)
+    );
     let ledger = app.world().resource::<Ledger>();
     assert_eq!(ledger.all_time.hiring, Money::ZERO);
-    assert_eq!(ledger.all_time.building, Money::ZERO, "the server builds for free");
+    assert_eq!(
+        ledger.all_time.building,
+        Money::ZERO,
+        "the server builds for free"
+    );
     assert_eq!(ledger.all_time.net_cash(), Money::ZERO);
     app.world_mut().run_schedule(FixedUpdate);
     let roster = app.world().resource::<StaffRoster>();
@@ -278,7 +304,10 @@ fn every_kind_of_starting_condition() {
 
 #[test]
 fn a_scenario_is_applied_exactly_once() {
-    let mut app = started(StartingScenario::new_game("sampler").with_guide(false), with_sampler);
+    let mut app = started(
+        StartingScenario::new_game("sampler").with_guide(false),
+        with_sampler,
+    );
     let count = |app: &mut App| {
         let world = app.world_mut();
         world.query::<&PlacedObject>().iter(world).count()
@@ -290,7 +319,10 @@ fn a_scenario_is_applied_exactly_once() {
     }
     assert_eq!(count(&mut app), 4, "frames and ticks build nothing more");
     // A loaded save carries the marker: the scenario is not applied again.
-    let mut app = unstarted(StartingScenario::new_game("sampler").with_guide(false), with_sampler);
+    let mut app = unstarted(
+        StartingScenario::new_game("sampler").with_guide(false),
+        with_sampler,
+    );
     app.world_mut().insert_resource(ScenarioInfo {
         id: "sampler".into(),
         name: "Sampler".into(),
@@ -299,7 +331,10 @@ fn a_scenario_is_applied_exactly_once() {
     });
     app.update();
     assert_eq!(count(&mut app), 0, "the world is left as it was");
-    assert_eq!(app.world().resource::<Wallet>().balance, Money::credits(15_000));
+    assert_eq!(
+        app.world().resource::<Wallet>().balance,
+        Money::credits(15_000)
+    );
 }
 
 /// Why `def` cannot be applied to a fresh world.
@@ -346,7 +381,10 @@ fn a_bad_scenario_names_its_step() {
     unknown.id = "unknown".into();
     unknown.build.push(object("teapot", 20, 20, 0));
     let message = refusal(unknown);
-    assert!(message.contains("build step 7") && message.contains("teapot"), "{message}");
+    assert!(
+        message.contains("build step 7") && message.contains("teapot"),
+        "{message}"
+    );
     let mut lost = sampler();
     lost.id = "lost".into();
     lost.build.clear();

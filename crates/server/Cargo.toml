@@ -3,6 +3,7 @@ name = "server"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+default-run = "server"
 
 [lints]
 workspace = true
@@ -11,3 +12,5 @@ workspace = true
 sim.workspace = true
 bevy.workspace = true
 clap.workspace = true
+bevy_replicon.workspace = true
+ron.workspace = true

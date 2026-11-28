@@ -55,7 +55,7 @@ use crate::{
 };
 
 /// What a seat is taken for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SeatFor {
     /// A rest in a lounge.
     Rest,
@@ -66,7 +66,7 @@ pub enum SeatFor {
 }
 
 /// A single-use object and what it is used for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum UseKind {
     Toilet,
     Sink,
@@ -101,34 +101,40 @@ impl UseKind {
 }
 
 /// One step of a visit.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Stage {
     /// Walking to a shelf or rack to look before buying.
     ToShelf {
+        #[serde(with = "protocol::entity_serde")]
         shelf: Entity,
     },
     Browse {
+        #[serde(with = "protocol::entity_serde")]
         shelf: Entity,
         until: u64,
     },
     /// Walking to the counter; joins its line on the way if there is one.
     ToCounter {
+        #[serde(with = "protocol::entity_serde")]
         counter: Entity,
     },
     /// In line for the counter.
     Line {
+        #[serde(with = "protocol::entity_serde")]
         counter: Entity,
         since: u64,
     },
     /// At the counter, waiting to be served (`done` is `None`) or being
     /// served until `done`.
     Counter {
+        #[serde(with = "protocol::entity_serde")]
         counter: Entity,
         since: u64,
         done: Option<u64>,
     },
     /// Walking to seat `seat` of `object`.
     ToSeat {
+        #[serde(with = "protocol::entity_serde")]
         object: Entity,
         seat: usize,
         meal: SeatFor,
@@ -136,6 +142,7 @@ pub enum Stage {
     /// On the seat since `since`, until `until` (waiting for a meal while
     /// `None`).
     Seat {
+        #[serde(with = "protocol::entity_serde")]
         object: Entity,
         seat: usize,
         meal: SeatFor,
@@ -151,10 +158,12 @@ pub enum Stage {
     },
     /// Walking to a single-use object.
     ToUse {
+        #[serde(with = "protocol::entity_serde")]
         object: Entity,
         kind: UseKind,
     },
     Use {
+        #[serde(with = "protocol::entity_serde")]
         object: Entity,
         kind: UseKind,
         until: u64,
@@ -162,6 +171,7 @@ pub enum Stage {
     /// Waiting for a free object of `kind`: in the room's line (`line` is
     /// the room's entity) or where they stand (`None`).
     Wait {
+        #[serde(with = "protocol::save::entity_opt")]
         line: Option<Entity>,
         kind: UseKind,
         since: u64,

@@ -44,7 +44,7 @@ pub enum SimSet {
 /// | Step | In | Holds |
 /// |---|---|---|
 /// | [`Trade`](SimStep::Trade) | Main | Payroll, deliveries and orders, ships, everyone who walks |
-/// | [`Upkeep`](SimStep::Upkeep) | Main, after `Trade` | What the tick's use did: wear, pests |
+/// | [`Upkeep`](SimStep::Upkeep) | Main, after `Trade` | What the tick's use did: pests, then wear ([`UpkeepStep`]) |
 /// | [`Books`](SimStep::Books) | Late | The economy's books, grime and litter, the job board's messages |
 /// | [`Standing`](SimStep::Standing) | Late, after `Books` | Reputation and class, research |
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -53,6 +53,21 @@ pub enum SimStep {
     Upkeep,
     Books,
     Standing,
+}
+
+/// The two halves of [`SimStep::Upkeep`], in the order the data flows, so
+/// what harms an object this tick is worn into it the same tick:
+///
+/// | Step | Holds | Hands on |
+/// |---|---|---|
+/// | [`Damage`](UpkeepStep::Damage) | Pests: nests eat stock, foul tiles, chew objects, post clearing jobs | `WearDamage`, stock, grime |
+/// | [`Wear`](UpkeepStep::Wear) | Wear from use, fuel drawn, damage and time; breakdowns, repair jobs | |
+///
+/// Both post jobs on the board, pests first.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum UpkeepStep {
+    Damage,
+    Wear,
 }
 
 /// The order in which the server applies the commands clients sent this
@@ -91,6 +106,9 @@ impl Plugin for ClockPlugin {
                     (SimStep::Trade, SimStep::Upkeep)
                         .chain()
                         .in_set(SimSet::Main),
+                    (UpkeepStep::Damage, UpkeepStep::Wear)
+                        .chain()
+                        .in_set(SimStep::Upkeep),
                     (SimStep::Books, SimStep::Standing)
                         .chain()
                         .in_set(SimSet::Late),

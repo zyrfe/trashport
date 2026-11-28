@@ -355,7 +355,7 @@ impl ModelMetas {
 
 /// A position and facing in the world, in Bevy space. `yaw` is radians
 /// about +Y; 0 faces +Z.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Pose {
     pub pos: Vec3,
     pub yaw: f32,

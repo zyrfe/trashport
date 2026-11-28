@@ -18,16 +18,18 @@ use crate::Task;
 use crate::visit::{SeatFor, Stage};
 
 /// A staff member serving at a counter.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Server {
+    #[serde(with = "protocol::entity_serde")]
     pub staff: Entity,
     pub role: StaffRole,
 }
 
 /// One meal on order in a kitchen.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Order {
     pub id: u64,
+    #[serde(with = "protocol::entity_serde")]
     pub customer: Entity,
     /// Ticks of cooking still to do, at work speed 1.
     pub left: f32,
@@ -49,9 +51,10 @@ impl Order {
 }
 
 /// A meal's sale, kept with its order.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Paid {
     /// The cooker it came from, and the slot.
+    #[serde(with = "protocol::entity_serde")]
     pub source: Entity,
     pub slot: usize,
     /// The good, by its place in `GameData::goods`.
@@ -60,14 +63,14 @@ pub struct Paid {
 }
 
 /// Staff on duty in one room this tick: at their post or on the way to it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Duty {
     pub clerks: u8,
     pub cooks: u8,
 }
 
 /// What a group of passengers last chose to do together.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct GroupChoice {
     pub need: Need,
     pub room: RoomId,
@@ -75,7 +78,7 @@ pub struct GroupChoice {
 }
 
 /// Counts of what happened, per room type, for the UI, tests and tuning.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct VisitCounts {
     /// Customers who set off for a room of this type.
     pub visits: u32,
@@ -84,7 +87,7 @@ pub struct VisitCounts {
 }
 
 /// What has happened in rooms since the game started.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct LifeStats {
     /// By room type id; loose objects outside rooms count under `""`.
     pub by_kind: BTreeMap<String, VisitCounts>,
@@ -154,10 +157,10 @@ pub struct RoomLife {
     pub heading: HashMap<Entity, u16>,
     /// Meals on order, per room, in the order taken.
     pub kitchens: BTreeMap<RoomId, VecDeque<Order>>,
-    next_order: u64,
+    pub(crate) next_order: u64,
     /// The latest choice of each group of passengers.
     pub groups: HashMap<u32, GroupChoice>,
-    next_group: u32,
+    pub(crate) next_group: u32,
     /// Staff counts last reported to the rooms crate.
     pub reported: BTreeMap<RoomId, u8>,
     pub stats: LifeStats,

@@ -191,9 +191,7 @@ pub fn judge(condition: &GuideCondition, facts: &Facts, activated: Option<u64>) 
         })),
         GuideCondition::Class(id) => {
             let rank = facts.data.profile.rank_of(id);
-            Judgement::flag(
-                rank.is_some_and(|rank| facts.profile.is_some_and(|p| p.class >= rank)),
-            )
+            Judgement::flag(rank.is_some_and(|rank| facts.profile.is_some_and(|p| p.class >= rank)))
         }
         GuideCondition::ShipsWaiting(n) => {
             let waited = facts.traffic.map_or(0, |t| t.turned_away + t.held);
@@ -263,11 +261,13 @@ pub fn resolve(pointer: &PointerDef, facts: &Facts) -> GuidePointer {
             Some(object) => GuidePointer::Object {
                 tile: object.origin,
             },
-            None => selector
-                .object()
-                .map_or(GuidePointer::Nothing, |id| GuidePointer::ObjectKind {
-                    object: id.to_owned(),
-                }),
+            None => {
+                selector
+                    .object()
+                    .map_or(GuidePointer::Nothing, |id| GuidePointer::ObjectKind {
+                        object: id.to_owned(),
+                    })
+            }
         },
         PointerDef::ObjectKind(id) => GuidePointer::ObjectKind { object: id.clone() },
         PointerDef::Panel(panel) => GuidePointer::Panel(*panel),
@@ -395,14 +395,14 @@ fn check_condition(data: &GameData, condition: &GuideCondition) -> Result<(), St
         GuideCondition::PricedAtMost { factor, .. } if !(factor.is_finite() && *factor > 0.0) => {
             Err(format!("price factor {factor} must be above 0"))
         }
-        GuideCondition::Cleanliness(n) if *n > 100 => {
-            Err(format!("cleanliness {n} is above 100"))
-        }
+        GuideCondition::Cleanliness(n) if *n > 100 => Err(format!("cleanliness {n} is above 100")),
         GuideCondition::All(parts) | GuideCondition::Any(parts) => {
             if parts.is_empty() {
                 return Err("All and Any need at least one condition".into());
             }
-            parts.iter().try_for_each(|part| check_condition(data, part))
+            parts
+                .iter()
+                .try_for_each(|part| check_condition(data, part))
         }
         _ => Ok(()),
     }

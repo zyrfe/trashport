@@ -36,6 +36,7 @@ pub struct GridPlugin {
 
 impl Plugin for GridPlugin {
     fn build(&self, app: &mut App) {
+        ::save::SaveAppExt::add_save_section::<save::GridSection>(app);
         app.init_resource::<Grid>()
             .init_resource::<ChunkEntities>()
             .insert_resource(MapChoice(self.map.clone()))

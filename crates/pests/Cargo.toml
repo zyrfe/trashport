@@ -19,6 +19,8 @@ build.workspace = true
 fields.workspace = true
 jobs.workspace = true
 rooms.workspace = true
+serde.workspace = true
+save.workspace = true
 
 [dev-dependencies]
 content.workspace = true

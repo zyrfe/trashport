@@ -29,6 +29,7 @@
 //! [`Fields::nonzero`], [`Fields::nonzero_in`], [`Fields::nonzero_in_chunk`]
 //! and [`Fields::map_nonzero`] skip empty chunks and zero tiles.
 
+mod save;
 mod storage;
 pub mod sync;
 
@@ -56,6 +57,7 @@ pub struct FieldsSync;
 
 impl Plugin for FieldsPlugin {
     fn build(&self, app: &mut App) {
+        ::save::SaveAppExt::add_save_section::<save::FieldsSection>(app);
         app.init_resource::<Fields>()
             .init_resource::<FieldSync>()
             .init_resource::<FieldSyncStats>()

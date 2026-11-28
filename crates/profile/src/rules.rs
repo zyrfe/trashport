@@ -16,7 +16,7 @@ use protocol::wear::WearReport;
 use crate::tuning;
 
 /// Good and bad events, fading with time.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Tally {
     pub good: f64,
     pub bad: f64,

@@ -123,8 +123,6 @@ pub enum Field {
     SlotPrice(usize),
     SlotProfit(usize),
     SlotFair(usize),
-    /// Customers who refused the slot's good today, when any did.
-    SlotRefused(usize),
     SlotAuto(usize),
     PumpFuel,
     PumpPrice,
@@ -512,10 +510,7 @@ fn slot_block(index: usize) -> impl Bundle {
                 BorderColor::all(Color::NONE),
                 SlotWarnBox(index),
                 Pickable::IGNORE,
-                children![
-                    field(Field::SlotFair(index), 15.0, 700, MUTED),
-                    field(Field::SlotRefused(index), 15.0, 700, BAD),
-                ],
+                children![field(Field::SlotFair(index), 15.0, 700, MUTED)],
             ),
             (
                 row(8.0),
@@ -1080,28 +1075,24 @@ fn refresh_fields(
                     Some(good) => {
                         let (line, t) = fair_line(price, good.fair_price);
                         tone = Some(t);
-                        line
+                        let refused = ledger
+                            .as_ref()
+                            .and_then(|l| l.today.good(&slot.good))
+                            .map_or(0, |totals| totals.refused);
+                        if refused > 0 {
+                            format!(
+                                "{line}\n\u{1F4B8} {refused} customer{} refused {} today",
+                                if refused == 1 { "" } else { "s" },
+                                good.name
+                            )
+                        } else {
+                            line
+                        }
                     }
                     None => String::new(),
                 },
                 _ => String::new(),
             },
-            Field::SlotRefused(i) => {
-                let slot = stock.and_then(|s| s.slots.get(i));
-                let refused = slot
-                    .and_then(|slot| ledger.as_ref()?.today.good(&slot.good))
-                    .map_or(0, |totals| totals.refused);
-                match slot {
-                    Some(slot) if refused > 0 => {
-                        let name = data.good(&slot.good).map_or(slot.good.as_str(), |g| g.name.as_str());
-                        format!(
-                            "\u{1F4B8} {refused} customer{} refused {name} today",
-                            if refused == 1 { "" } else { "s" }
-                        )
-                    }
-                    _ => String::new(),
-                }
-            }
             Field::SlotAuto(i) => {
                 stock
                     .and_then(|s| s.slots.get(i))

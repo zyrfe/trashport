@@ -351,9 +351,22 @@ pub(crate) fn resolve_pointer(
                     .next()
                     .map_or(Vec2::ZERO, |c| Vec2::new(c.target.focus.x, c.target.focus.z));
                 if let Some(entity) = choose(pointer, &candidates, camera_focus, &data)
-                    && let Ok((_, object, _, _, _, pickable)) = objects.get(entity)
+                    && let Ok((_, object, stock, broken, bin, pickable)) = objects.get(entity)
                 {
-                    let top = pickable.map_or(1.6, |p| p.max.y);
+                    let mut top = pickable.map_or(1.6, |p| p.max.y);
+                    // Above the object's own marks: sold out or empty, out
+                    // of order, a full bin.
+                    let marked = broken
+                        || bin.is_some_and(|b| b.is_full())
+                        || stock.is_some_and(|s| s.slots.iter().any(|slot| slot.units == 0));
+                    if marked {
+                        top += if broken { 1.4 } else { 0.8 };
+                    }
+                    // Above its "can't be reached" mark, which floats over
+                    // the walls round it.
+                    if unreachable.as_ref().is_some_and(|u| u.contains(entity)) {
+                        top = top.max(protocol::coords::WALL_HEIGHT + 0.9);
+                    }
                     next.object = Some(entity);
                     next.level = object.origin.level;
                     next.anchor = Some(object.center() + Vec3::Y * (top + 0.35));
@@ -498,8 +511,8 @@ pub(crate) fn spawn_pointer(mut commands: Commands) {
         .add_children(&[pill, arrow]);
     let glyph = commands
         .spawn((
-            Text::new("\u{27A4}"),
-            symbol_font(24.0),
+            Text::new("\u{2192}"),
+            symbol_font(38.0),
             TextColor(TEXT_DARK),
             UiTransform::IDENTITY,
             Pickable::IGNORE,
@@ -508,8 +521,8 @@ pub(crate) fn spawn_pointer(mut commands: Commands) {
     let disc = commands
         .spawn((
             Node {
-                width: px(40),
-                height: px(40),
+                width: px(52),
+                height: px(52),
                 justify_content: JustifyContent::Center,
                 align_items: AlignItems::Center,
                 border: UiRect::all(px(2)),
@@ -710,8 +723,14 @@ pub(crate) fn draw_pointer(
         // Nudged towards the target and back.
         let nudge = Vec2::from_angle(angle) * 4.0 * (0.5 + 0.5 * (t * 3.0).sin());
         let at = at + nudge;
-        let left = px(at.x - size.x * 0.5);
-        let top = px(at.y - 20.0);
+        // Keep the whole arrow and its label on screen.
+        let screen = camera
+            .and_then(|(camera, _)| camera.logical_viewport_size())
+            .unwrap_or(Vec2::new(1600.0, 900.0))
+            / scale;
+        let x = (at.x - size.x * 0.5).clamp(8.0, (screen.x - size.x - 8.0).max(8.0));
+        let left = px(x);
+        let top = px(at.y - 26.0);
         if node.left != left {
             node.left = left;
         }

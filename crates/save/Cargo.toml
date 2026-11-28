@@ -1,0 +1,22 @@
+[package]
+name = "save"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+protocol.workspace = true
+net.workspace = true
+clock.workspace = true
+bevy.workspace = true
+bevy_replicon.workspace = true
+serde.workspace = true
+ron.workspace = true
+rmp-serde.workspace = true
+flate2.workspace = true
+crc32fast.workspace = true
+dirs-next.workspace = true
+fastrand.workspace = true

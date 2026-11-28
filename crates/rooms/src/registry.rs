@@ -204,14 +204,14 @@ pub struct Nearest {
 /// empty; read the replicated `Room*` components and [`RoomMap`] there.
 #[derive(Resource, Debug)]
 pub struct Rooms {
-    records: BTreeMap<RoomId, RoomRecord>,
-    next_id: u32,
+    pub(crate) records: BTreeMap<RoomId, RoomRecord>,
+    pub(crate) next_id: u32,
     /// Working rooms per need, with their bounds, for nearest-room queries.
     serving: [BTreeMap<RoomId, (TileRect, Entity)>; RoomNeed::COUNT],
     object_rooms: HashMap<Entity, RoomId>,
     pub(crate) dirty: BTreeSet<RoomId>,
     /// Status recomputes since the game started.
-    recomputes: u64,
+    pub(crate) recomputes: u64,
 }
 
 impl Default for Rooms {

@@ -36,11 +36,11 @@
 //! Tuning values are in [`tuning`].
 
 pub mod rules;
+mod save;
 pub mod tuning;
 
 use bevy::prelude::*;
 use bevy_replicon::prelude::*;
-use clock::SimSet;
 use fields::Fields;
 use jobs::{JobBoard, JobsSystems};
 use net::{Role, is_server};
@@ -58,12 +58,13 @@ use protocol::wear::{
 
 pub struct WearPlugin;
 
-/// The wear systems in [`SimSet::Main`], after the job board's upkeep.
+/// The wear systems in [`clock::SimSet::Main`], after the job board's upkeep.
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct WearSystems;
 
 impl Plugin for WearPlugin {
     fn build(&self, app: &mut App) {
+        ::save::SaveAppExt::add_save_section::<save::WearSection>(app);
         app.replicate::<Condition>()
             .replicate::<OutOfOrder>()
             .replicate::<Breakdown>()
@@ -82,8 +83,7 @@ impl Plugin for WearPlugin {
             .configure_sets(
                 FixedUpdate,
                 WearSystems
-                    .in_set(SimSet::Main)
-                    .in_set(clock::SimStep::Upkeep)
+                    .in_set(clock::UpkeepStep::Wear)
                     .after(JobsSystems),
             )
             .add_systems(
@@ -136,7 +136,7 @@ impl WearRng {
 
 /// The server's side of an object's wear, beside its [`Condition`]. Not
 /// replicated.
-#[derive(Component, Clone, Copy, Debug, PartialEq)]
+#[derive(Component, Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Upkeep {
     /// Exact wear, 0 to [`MAX_WEAR`]. [`Condition::wear`] is its whole part.
     pub wear: f32,

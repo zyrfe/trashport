@@ -17,6 +17,7 @@ fields.workspace = true
 wear.workspace = true
 pests.workspace = true
 research.workspace = true
+save.workspace = true
 bevy.workspace = true
 bevy_replicon.workspace = true
-
+serde.workspace = true

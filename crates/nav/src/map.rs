@@ -473,7 +473,7 @@ pub struct NavGrid {
 
 /// Counters of how the connected components of the map have changed. Each
 /// bumps when its kind of change happens; see [`NavGrid::regions_revision`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Connectivity {
     /// Bumps on any change below, and on a rebuild.
     pub any: u64,
@@ -503,6 +503,15 @@ impl NavGrid {
         let mut nav = Self::default();
         nav.rebuild(src);
         nav
+    }
+
+    /// Takes up the revision counters of a saved game once the map has been
+    /// built again from the loaded grid, so routes, jobs and rooms saved
+    /// against those revisions still match: the map is the same map.
+    pub(crate) fn take_counters(&mut self, revision: u64, connectivity: Connectivity) {
+        self.revision = revision;
+        self.connectivity = connectivity;
+        self.log.reset(revision);
     }
 
     /// Whether the map has been built for a site.

@@ -38,6 +38,13 @@ pub struct WorldAnchor {
     pub height: f32,
 }
 
+/// Places on screen, in logical pixels, where world labels must not show:
+/// under a toast or the guide's marker, which would otherwise sit on top of
+/// them in a muddle. Set each frame by the interface; a label overlapping
+/// one is hidden for the moment.
+#[derive(Resource, Clone, Debug, Default)]
+pub struct LabelShield(pub Vec<Rect>);
+
 /// Moves an anchored label by this many logical pixels on screen, so labels
 /// on the same thing (a staff badge and a thought bubble) sit side by side.
 #[derive(Component, Clone, Copy, Debug, Default)]
@@ -365,6 +372,7 @@ pub(crate) fn place_anchors(
     grid: Res<grid::Grid>,
     display: Res<crate::WallDisplay>,
     view: Option<Res<camera::ViewLevel>>,
+    shield: Option<Res<LabelShield>>,
     cameras: Query<(&Camera, &GlobalTransform), With<OrbitCamera>>,
     targets: Query<(&GlobalTransform, &InheritedVisibility)>,
     blockers: Query<(
@@ -427,6 +435,17 @@ pub(crate) fn place_anchors(
         };
         let screen = screen + offset.map_or(Vec2::ZERO, |o| o.0);
         let size = computed.size() * computed.inverse_scale_factor();
+        let rect = Rect::from_corners(
+            Vec2::new(screen.x - size.x * 0.5, screen.y - size.y),
+            Vec2::new(screen.x + size.x * 0.5, screen.y),
+        );
+        if shield
+            .as_ref()
+            .is_some_and(|s| s.0.iter().any(|r| !r.intersect(rect).is_empty()))
+        {
+            visibility.set_if_neq(Visibility::Hidden);
+            continue;
+        }
         let left = px(screen.x - size.x * 0.5);
         let top = px(screen.y - size.y);
         if node.left != left {

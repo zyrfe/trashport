@@ -45,7 +45,7 @@ impl Job {
 }
 
 /// What a successful [`JobBoard::claim`] hands the worker.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Claim {
     pub id: JobId,
     pub spec: JobSpec,
@@ -663,5 +663,154 @@ impl JobBoard {
                 worker,
             });
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Saving
+
+/// A job as saved.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct SavedJob {
+    id: JobId,
+    spec: JobSpec,
+    state: JobState,
+    posted: u64,
+    #[serde(with = "protocol::save::entity_opt")]
+    worker: Option<Entity>,
+    progress: u32,
+    parked: bool,
+    shunned: Option<(protocol::save::Ent, u64)>,
+    key: i64,
+}
+
+/// The whole board as saved: every job and the counters, and the board's
+/// memory of finished jobs. The claim indexes are rebuilt from the jobs.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct SavedBoard {
+    now: u64,
+    next_id: u64,
+    jobs: Vec<SavedJob>,
+    finished: Vec<(JobId, JobState)>,
+    finished_order: Vec<(u64, JobId)>,
+    to_check: Vec<JobId>,
+    version: u64,
+    done: u64,
+    checks: u64,
+    seen_revision: Option<u64>,
+    seen_workers: Vec<Vec<protocol::save::Ent>>,
+}
+
+impl JobBoard {
+    /// Jobs finished (done or cancelled) at `tick`.
+    pub(crate) fn finished_at(&self, tick: u64) -> impl Iterator<Item = JobId> + '_ {
+        self.finished_order
+            .iter()
+            .filter(move |(at, _)| *at == tick)
+            .map(|(_, id)| *id)
+    }
+
+    pub(crate) fn to_saved(&self) -> SavedBoard {
+        let mut jobs: Vec<SavedJob> = self
+            .jobs
+            .iter()
+            .map(|(id, job)| SavedJob {
+                id: *id,
+                spec: job.spec,
+                state: job.state,
+                posted: job.posted,
+                worker: job.worker,
+                progress: job.progress,
+                parked: job.parked,
+                shunned: job.shunned.map(|(e, rev)| (protocol::save::Ent(e), rev)),
+                key: job.key,
+            })
+            .collect();
+        jobs.sort_by_key(|job| job.id);
+        let mut finished: Vec<(JobId, JobState)> =
+            self.finished.iter().map(|(id, state)| (*id, *state)).collect();
+        finished.sort_by_key(|(id, _)| *id);
+        SavedBoard {
+            now: self.now,
+            next_id: self.next_id,
+            jobs,
+            finished,
+            finished_order: self.finished_order.iter().copied().collect(),
+            to_check: self.to_check.clone(),
+            version: self.version,
+            done: self.done,
+            checks: self.checks,
+            seen_revision: self.seen_revision,
+            seen_workers: self
+                .seen_workers
+                .iter()
+                .map(|list| list.iter().map(|e| protocol::save::Ent(*e)).collect())
+                .collect(),
+        }
+    }
+
+    /// The board as it was saved. The claim indexes are rebuilt from the
+    /// jobs; the nav map takes up its saved revision, so `seen_revision`
+    /// still matches it.
+    pub(crate) fn from_saved(saved: SavedBoard) -> Self {
+        let mut board = JobBoard {
+            now: saved.now,
+            next_id: saved.next_id,
+            version: saved.version,
+            done: saved.done,
+            checks: saved.checks,
+            seen_revision: saved.seen_revision,
+            to_check: saved.to_check,
+            finished: saved.finished.into_iter().collect(),
+            finished_order: saved.finished_order.into_iter().collect(),
+            ..Default::default()
+        };
+        for (role, list) in saved.seen_workers.into_iter().enumerate() {
+            if let Some(slot) = board.seen_workers.get_mut(role) {
+                *slot = list.into_iter().map(|e| e.0).collect();
+            }
+        }
+        for saved in saved.jobs {
+            let job = Job {
+                spec: saved.spec,
+                state: saved.state,
+                posted: saved.posted,
+                worker: saved.worker,
+                progress: saved.progress,
+                parked: saved.parked,
+                shunned: saved.shunned.map(|(e, rev)| (e.0, rev)),
+                key: saved.key,
+            };
+            let id = saved.id;
+            board.at.entry((job.spec.kind, job.spec.tile)).or_default().push(id);
+            let kind = job.spec.kind.index();
+            match job.state {
+                JobState::Open => {
+                    board.open_by_age[kind].insert((job.posted, id));
+                    if job.parked {
+                        board.parked.insert(id);
+                        board.parked_count[kind] += 1;
+                    } else {
+                        board.claimable[job.spec.kind.role().index()].insert(
+                            job.key,
+                            id,
+                            job.spec.tile,
+                        );
+                    }
+                }
+                JobState::Claimed => {
+                    if let Some(worker) = job.worker {
+                        board.claimed.insert(id, worker);
+                    }
+                    board.claimed_count[kind] += 1;
+                }
+                JobState::Done | JobState::Cancelled => {}
+            }
+            board.jobs.insert(id, job);
+        }
+        for ids in board.at.values_mut() {
+            ids.sort();
+        }
+        board
     }
 }

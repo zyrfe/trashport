@@ -17,7 +17,8 @@ One crate per major functional area. Each area crate exposes a Bevy plugin and o
 |---|---|
 | `crates/protocol` | Shared vocabulary only: coordinates, ids, commands, replicated components, data definitions |
 | `crates/grid` | Chunked tile grid, edge walls, levels, grid replication |
-| `crates/net` | Replicon and transport wiring, hosting, joining, players |
+| `crates/net` | Replicon and transport wiring, hosting, joining, players, join codes, who can reach the host |
+| `crates/portmap` | Asking the router to open a port (UPnP IGD, NAT-PMP, PCP) and saying honestly whether that makes the host reachable. No Bevy, blocking calls for a worker thread |
 | `crates/build` | Construction: floor, wall and object commands and their validation |
 | `crates/content` | Finds `assets/`, loads RON data files and model sidecars. Usable headless |
 | `crates/clock` | Fixed tick, game speed, the `SimSet` phases |
@@ -31,6 +32,9 @@ One crate per major functional area. Each area crate exposes a Bevy plugin and o
 | `crates/pests` | Nests, vermin, what they damage, how they are cleared |
 | `crates/profile` | Port reputation, appeal, class (gas station up to full-service spaceport) and its objectives |
 | `crates/research` | Research points, projects, unlocks, and the modifiers other systems apply |
+| `crates/scenario` | Starting scenarios: what a new game begins with, built from data |
+| `crates/guide` | The new-player guide: ordered goals with conditions, hints and rewards |
+| `crates/save` | Saving and loading: slots on disk, the file format, per-crate sections |
 | `crates/ships` | Ship traffic: schedules, landing, docking, fuelling, departure |
 | `crates/economy` | Goods, stock, prices, wallets, ledger |
 | `crates/camera` | Orbit camera and level view |
@@ -44,7 +48,7 @@ One crate per major functional area. Each area crate exposes a Bevy plugin and o
 | `crates/game` | The shipped binary: client plus in-process server |
 | `tools/assetpipe` | Blender integration: the export pipeline, run from the game's build |
 
-Headless area crates (`content`, `net`, `clock`, `grid`, `build`, `nav`, `fields`, `jobs`, `peons`, `ships`, `economy`, `grime`, `wear`, `pests`, `profile`, `research`, `rooms`) must not depend on rendering or windowing. Area crates talk to each other through types and messages in `protocol`, so `grime`, `wear` and `pests` do not depend on `peons`, `ships` or `economy`. Replicated types and commands are registered in their own headless area crate, never in a client crate. A new functional area gets a new crate, not a new module in an existing one.
+Headless area crates (`content`, `net`, `portmap`, `clock`, `grid`, `build`, `nav`, `fields`, `jobs`, `peons`, `ships`, `economy`, `grime`, `wear`, `pests`, `profile`, `research`, `rooms`) must not depend on rendering or windowing. Area crates talk to each other through types and messages in `protocol`, so `grime`, `wear` and `pests` do not depend on `peons`, `ships` or `economy`. Replicated types and commands are registered in their own headless area crate, never in a client crate. A new functional area gets a new crate, not a new module in an existing one.
 | `assets/data/` | RON data files: objects, goods, ships, species |
 | `assets/blend/<category>/<id>.blend` | Asset sources. The source of truth, edited in Blender |
 | `assets/models/<category>/<id>.glb` | Generated exports. Never edit by hand |
@@ -79,6 +83,13 @@ Headless area crates (`content`, `net`, `clock`, `grid`, `build`, `nav`, `fields
 - `cargo test --workspace` runs the tests.
 - `cargo run -p assetpipe` exports changed `.blend` files.
 - `TRASHPORT_SKIP_ASSETS=1` skips the Blender export step in a build.
+- Saves live in slot folders under `~/Library/Application Support/Trashport/saves/` (the platform's data folder elsewhere); `TRASHPORT_SAVES=<dir>` moves them. Tests always use a temporary folder.
+- `cargo run -p server --bin slots -- list | show <slot> [--sections peons,ships] | verify <slot> | make <port> --days 5 [--name "Promenade day 5"] | rename | duplicate | delete <slot> --yes` manages slots; `make` saves a scripted port (`gas-station`, `truck-stop`, `promenade`, `grand-promenade`, `inherited-station`) played for that many days, as a ready-made base.
+- The dedicated server plays in a slot with `--slot <name> --new` or `--slot <name> --load [--save auto-1]`; `--saves <dir>`, `--autosave <secs>`.
+- `cargo run --release -- --host` opens the game to friends: it asks the router to open the port and logs a join code (`--no-portmap` skips the router, `--public-address <ip[:port]>` names a port forwarded by hand). Without `--host` nobody else can join and the router is never asked. `--join <code>` joins with a host's code; bare addresses are refused, since every connection is authenticated by the code's secret.
+- The dedicated server is always open and logs its join code; `--portmap` asks the router, `--public-address <ip[:port]>` names its outside address.
+- `cargo run -p portmap --bin probe` reports what the network's router supports for opening ports and its outside address (masked; `--show-addresses` for full). `--map <port> [--lease 120] [--wait 60]` opens a port, checks the router lists it, then removes it. It contacts only the local router.
+- A plain `game` run opens on the main menu. Flags that start a game skip it: `--slot <name>` (load; with `--new`, create, optionally with `--scenario`), `--continue` (the most recent slot), `--scenario <id>`, `--join <code>`, the `--demo*` flags and the guide flags; such runs use no save slot unless one is named. `--saves <dir>` (or `TRASHPORT_SAVES`) moves the saves folder: use a scratch folder for test runs. `--menu main|new|load|join|pause` opens a menu screen, and `--menu-script "t:action,..."` plays menu actions (save, pause, tomenu, quit, continue, new:<name>, load:<slot>, join:<code>, code:<text>, open) for captures.
 - Dev flags on the game: `--demo`, `--speed <0-3>`, `--screenshot <png>`, `--screenshot-at t1,t2`, `--exit-after <s>`, `--select <what>`, `--focus x,z`, `--zoom <m>`, `--ledger`.
 
 ## Working in parallel

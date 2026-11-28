@@ -19,7 +19,8 @@
 //!   `food`, `tank`, `pump`, `pad`, `ship` or `peon` (or object id) to exist.
 //!   A comma list selects one per `--screenshot-at` time, in order.
 //!   Targets also include `staff`, `janitor`, `technician`, `bin`,
-//!   `full-bin`, `broken`, `unreachable`, `nest`, `stairs` and `locker`. A target is held:
+//!   `full-bin`, `broken`, `unreachable`, `overpriced`, `nest`, `stairs`
+//!   and `locker`. A target is held:
 //!   if it goes away (a crew member boards), another match is picked.
 //! - `--ledger` opens the ledger (`--ledger-period <today|yesterday|all>`
 //!   picks the period), `--staff` the staff panel, `--overlay` turns the
@@ -64,7 +65,8 @@
 //!   real commands, a few seconds after connecting, so the server finishes
 //!   guide steps for screenshots of their toasts: `tank` (auto-restock on
 //!   and restock now for every fuel slot), `drinks` (every drink at its
-//!   fair price), `janitor` and `technician` (hire one).
+//!   fair price), `janitor` and `technician` (hire one). `--guide-skip <id>`
+//!   skips one step the same way the card's Skip button does.
 
 pub mod demo;
 pub mod guide_standin;
@@ -182,6 +184,9 @@ pub struct DevToolsPlugin {
     /// Fixes to send through the real commands: `tank`, `drinks`,
     /// `janitor`, `technician`.
     pub guide_fix: Vec<String>,
+    /// Skip this guide step through the real command, five seconds after
+    /// connecting: for checking a joiner's skip reaches the host.
+    pub guide_skip: Option<String>,
 }
 
 impl Plugin for DevToolsPlugin {
@@ -225,6 +230,7 @@ impl Plugin for DevToolsPlugin {
                     scroll_panels,
                     skip_guide_for_demos,
                     send_guide_fixes,
+                    send_guide_skip,
                 ),
             )
             .add_systems(
@@ -809,6 +815,12 @@ impl SelectTargets<'_, '_> {
                         "full-bin" => bin.is_some_and(|b| b.is_full()),
                         "broken" => *broken,
                         "unreachable" => self.unreachable.contains(*entity),
+                        "overpriced" => stock.is_some_and(|stock| {
+                            stock.slots.iter().any(|slot| {
+                                data.good(&slot.good)
+                                    .is_some_and(|good| slot.price > good.fair_price)
+                            })
+                        }),
                         "stairs" => kind_of(object) == Some(ObjectKind::Stairs),
                         "locker" => kind_of(object) == Some(ObjectKind::StaffLocker),
                         id => object.def == id,
@@ -1099,6 +1111,25 @@ fn send_guide_fixes(
             other => warn!("guide-fix: nothing known as `{other}`"),
         }
     }
+}
+
+/// `--guide-skip <id>`: skips one step through the same action the card's
+/// Skip button sends, once the guide has arrived.
+fn send_guide_skip(
+    settings: Res<DevSettings>,
+    state: Res<DevState>,
+    time: Res<Time<Real>>,
+    view: Option<Res<ui::guide::GuideView>>,
+    mut actions: MessageWriter<ui::guide::GuideAction>,
+    mut done: Local<bool>,
+) {
+    let Some(id) = &settings.0.guide_skip else { return };
+    if *done || view.is_none() || !state.connected_at.is_some_and(|at| now(&time) - at > 5.0) {
+        return;
+    }
+    *done = true;
+    info!("guide-skip: skipping {id}");
+    actions.write(ui::guide::GuideAction::SkipStep(id.clone()));
 }
 
 /// `--scroll <px>`: scrolls every scrollable panel that is showing.

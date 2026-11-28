@@ -103,7 +103,7 @@ impl Feeling {
 }
 
 /// A visitor's running satisfaction and what made it. Server only.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Mood {
     /// 0 to 100.
     pub satisfaction: f32,

@@ -390,14 +390,15 @@ fn seed_mess(
             }
         }
     }
-    // An old, encrusted patch west of the middle, left grimy for days:
-    // ordinary mopping will not shift it.
+    // An old, encrusted patch on the floor west of the middle, left grimy
+    // for days: ordinary mopping will not shift it. Only floor holds grime.
     let mut crusted = 0;
-    for z in (cz as i32 - 3)..=(cz as i32 + 3) {
-        for x in (cx as i32 - 10)..=(cx as i32 - 6) {
+    for z in (cz as i32 - 13)..=(cz as i32 + 13) {
+        for x in (cx as i32 - 13)..=(cx as i32) {
             let tile = TilePos::new(x, z, 0);
-            let edge = ((x * 5 + z * 3) % 4) == 0 && (x == cx as i32 - 10 || z.abs_diff(cz as i32) == 3);
-            if edge {
+            let d = Vec2::new(x as f32 + 0.5 - cx, z as f32 + 0.5 - cz).length();
+            let ragged = ((x * 5 + z * 3) % 7) == 0;
+            if !grid.has_floor(tile) || !(2.5..6.5).contains(&d) || ragged {
                 continue;
             }
             fields.set(FieldKind::Crust, tile, protocol::grime::ENCRUSTED + 4);

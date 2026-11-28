@@ -22,6 +22,7 @@ pub mod players;
 pub mod profile;
 pub mod research;
 pub mod rooms;
+pub mod save;
 pub mod scenario;
 pub mod guide;
 pub mod ships;

@@ -319,6 +319,41 @@ pub(crate) fn celebrate_steps(
     toasts.showing = Some(toast);
 }
 
+/// Keeps world labels out from under the toasts, the guide's marker and
+/// its edge arrow.
+pub(crate) fn shield_labels(
+    moments: Query<&Celebration>,
+    cards: Query<(&ComputedNode, &UiGlobalTransform, &InheritedVisibility)>,
+    pointers: Query<
+        (&ComputedNode, &UiGlobalTransform, &InheritedVisibility),
+        Or<(With<crate::pointer::PointerMarker>, With<crate::pointer::EdgeArrow>)>,
+    >,
+    mut shield: ResMut<view::LabelShield>,
+) {
+    let rect = |computed: &ComputedNode, transform: &UiGlobalTransform| {
+        // Physical pixels to the interface's own, which labels are placed in.
+        let to_logical = computed.inverse_scale_factor();
+        let size = computed.size() * computed.inverse_scale_factor();
+        let center = transform.translation * to_logical;
+        Rect::from_center_size(center, size + Vec2::splat(8.0))
+    };
+    let mut rects: Vec<Rect> = moments
+        .iter()
+        .filter_map(|m| cards.get(m.card).ok())
+        .filter(|(_, _, shown)| shown.get())
+        .map(|(c, t, _)| rect(c, t))
+        .collect();
+    rects.extend(
+        pointers
+            .iter()
+            .filter(|(c, _, shown)| shown.get() && c.size().x > 0.0)
+            .map(|(c, t, _)| rect(c, t)),
+    );
+    if shield.0 != rects {
+        shield.0 = rects;
+    }
+}
+
 /// Pops the cards in, then fades and removes them.
 pub(crate) fn fade_celebrations(
     mut commands: Commands,

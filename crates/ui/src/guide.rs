@@ -342,10 +342,17 @@ fn card_model(
     if ui.collapsed || left_panel_open {
         return CardModel::Collapsed(collapsed_line(view, ui));
     }
-    let Some(chapter) = view.current_chapter() else {
+    let focused = ui.focused(view).map(|s| s.id.clone());
+    // The chapter of a step put in focus with `--guide-step`, otherwise the
+    // one being worked on.
+    let forced_chapter = ui.forced_focus.as_deref().and_then(|id| {
+        view.chapters
+            .iter()
+            .find(|c| c.steps.iter().any(|s| s.id == id))
+    });
+    let Some(chapter) = forced_chapter.or(view.current_chapter()) else {
         return CardModel::Hidden;
     };
-    let focused = ui.focused(view).map(|s| s.id.clone());
     let rows = chapter
         .steps
         .iter()
@@ -401,9 +408,9 @@ pub(crate) fn track_guide(
         focus.set_if_neq(GuideFocus::default());
         return;
     };
+    let first_look = ui.seen.is_empty();
     if view.is_changed() {
         let ui = &mut *ui;
-        let first_look = ui.seen.is_empty();
         for step in view.chapters.iter().flat_map(|c| c.steps.iter()) {
             let before = ui.seen.insert(step.id.clone(), step.status);
             let done = step.status == StepStatus::Done;
@@ -419,16 +426,16 @@ pub(crate) fn track_guide(
         {
             ui.focus = None;
         }
-        if view.finished() {
-            if ui.finished_at.is_none() {
-                // A guide finished before this client joined has nothing
-                // to say.
-                ui.finished_at = Some(if first_look { now - FINISHED_SECONDS } else { now });
-            }
-        } else {
-            ui.finished_at = None;
-            ui.retired = false;
+    }
+    if view.finished() {
+        if ui.finished_at.is_none() && !ui.retired {
+            // A guide finished before this client joined has nothing to
+            // say.
+            ui.finished_at = Some(if first_look { now - FINISHED_SECONDS } else { now });
         }
+    } else if ui.finished_at.is_some() || ui.retired {
+        ui.finished_at = None;
+        ui.retired = false;
     }
     if let Some(at) = ui.finished_at
         && !ui.retired
@@ -442,6 +449,12 @@ pub(crate) fn track_guide(
         Some(step) if showing => GuideFocus {
             step: Some(step.id.clone()),
             pointer: step.pointer.clone(),
+        },
+        // While the card says the guide is complete, the class chip, the
+        // goal from now on, is outlined.
+        _ if view.finished() && !view.dismissed && !ui.retired && !ui.hidden => GuideFocus {
+            step: None,
+            pointer: Pointer::Hud(HudTarget::Port),
         },
         _ => GuideFocus::default(),
     };
@@ -895,11 +908,18 @@ fn step_row(card: &mut ChildSpawnerCommands, model: &RowModel) {
             });
         }
         if model.reward.0 > 0 {
-            line.spawn(text_colored(
-                format!("+{}", model.reward.whole()),
-                12.5,
-                700,
-                if done { FAINT } else { GOOD },
+            line.spawn((
+                text_colored(
+                    format!("+{}", model.reward.whole()),
+                    12.5,
+                    700,
+                    if done { FAINT } else { GOOD },
+                ),
+                Node {
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+                TextLayout::no_wrap(),
             ));
         }
     });

@@ -57,6 +57,7 @@
 //!
 //! Tuning values are in [`tuning`].
 
+mod save;
 pub mod tuning;
 
 use std::collections::HashMap;
@@ -64,7 +65,6 @@ use std::collections::HashMap;
 use bevy::prelude::*;
 use bevy_replicon::prelude::*;
 use build::{BuildChange, BuildRequest, ObjectIndex, ObjectKey};
-use clock::SimSet;
 use content::{ModelMetas, Pose};
 use economy::{EconomySystems, SaleAt, Till};
 use nav::NavBlockers;
@@ -86,12 +86,13 @@ use protocol::wear::OutOfOrder;
 
 pub struct ShipsPlugin;
 
-/// The ships' systems in [`SimSet::Main`]: after the economy, before peons.
+/// The ships' systems in [`clock::SimSet::Main`]: after the economy, before peons.
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ShipsSystems;
 
 impl Plugin for ShipsPlugin {
     fn build(&self, app: &mut App) {
+        ::save::SaveAppExt::add_save_section::<save::ShipsSection>(app);
         app.replicate::<Ship>()
             .replicate_resource::<Traffic>()
             .init_resource::<ShipRng>()
@@ -105,7 +106,6 @@ impl Plugin for ShipsPlugin {
             .configure_sets(
                 FixedUpdate,
                 ShipsSystems
-                    .in_set(SimSet::Main)
                     .in_set(clock::SimStep::Trade)
                     .after(EconomySystems)
                     .before(PeonsSystems),
@@ -153,7 +153,7 @@ impl PadBookings {
 }
 
 /// A ship that found every pad taken and is circling. Server only.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Circling {
     /// Its class, by id in `ships.ron`.
     pub def: String,
@@ -212,7 +212,7 @@ impl TrafficRates {
 }
 
 /// The server's side of a visit. Not replicated.
-#[derive(Component, Clone, Debug, PartialEq)]
+#[derive(Component, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Visit {
     /// The most the captain pays per litre.
     pub fuel_limit: Money,

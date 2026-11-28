@@ -14,7 +14,7 @@ use protocol::ships::{Ship, ShipPhase};
 use crate::{GRIME, RoomFinder, Surface, buildup, surface, tile_under, tuning};
 
 /// What the grime crate remembers about each walker. Server only.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Feet {
     /// The tile they were last on.
     tile: TilePos,
@@ -27,11 +27,11 @@ pub(crate) struct Feet {
 }
 
 #[derive(Resource, Default, Debug)]
-pub(crate) struct Walkers(HashMap<Entity, Feet>);
+pub(crate) struct Walkers(pub(crate) HashMap<Entity, Feet>);
 
 /// Grime owed from using objects, below one unit, across all uses.
 #[derive(Resource, Default, Debug)]
-pub(crate) struct UseCarry(f32);
+pub(crate) struct UseCarry(pub(crate) f32);
 
 /// How messy a peon is per step.
 pub fn mess_factor(peon: &Peon) -> f32 {
@@ -120,7 +120,7 @@ pub(crate) fn use_mess(
 
 /// The phase each ship was last seen in. Server only.
 #[derive(Resource, Default, Debug)]
-pub(crate) struct ShipPhases(HashMap<Entity, ShipPhase>);
+pub(crate) struct ShipPhases(pub(crate) HashMap<Entity, ShipPhase>);
 
 /// Blasts grime around the berth when a ship touches down and lifts off.
 pub(crate) fn ship_exhaust(

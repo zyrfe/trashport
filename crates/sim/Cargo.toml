@@ -23,6 +23,7 @@ pests.workspace = true
 profile.workspace = true
 research.workspace = true
 rooms.workspace = true
+save.workspace = true
 scenario.workspace = true
 guide.workspace = true
 peons.workspace = true
@@ -31,5 +32,8 @@ economy.workspace = true
 bevy.workspace = true
 
 [dev-dependencies]
+# System and type names in schedule conflict reports (the determinism test).
+bevy = { workspace = true, features = ["debug"] }
+server.workspace = true
 bevy_replicon.workspace = true
 bevy_replicon_renet.workspace = true

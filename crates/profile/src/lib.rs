@@ -27,6 +27,7 @@
 //! are in [`tuning`].
 
 pub mod rules;
+mod save;
 pub mod tuning;
 
 use std::collections::{BTreeMap, HashMap};
@@ -34,7 +35,6 @@ use std::collections::{BTreeMap, HashMap};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy_replicon::prelude::*;
-use clock::SimSet;
 use net::is_server;
 use protocol::build::PlacedObject;
 use protocol::clock::GameClock;
@@ -57,12 +57,13 @@ use rules::{Judged, Tally};
 
 pub struct ProfilePlugin;
 
-/// The profile's systems in [`SimSet::Late`], before research.
+/// The profile's systems in [`clock::SimSet::Late`], before research.
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ProfileSystems;
 
 impl Plugin for ProfilePlugin {
     fn build(&self, app: &mut App) {
+        ::save::SaveAppExt::add_save_section::<save::ProfileSection>(app);
         app.replicate_resource::<PortProfile>()
             .add_server_message::<ClassReached>(Channel::Ordered)
             .init_resource::<Tracker>()
@@ -70,7 +71,6 @@ impl Plugin for ProfilePlugin {
             .configure_sets(
                 FixedUpdate,
                 ProfileSystems
-                    .in_set(SimSet::Late)
                     .in_set(clock::SimStep::Standing)
                     .before(ResearchSystems),
             )
@@ -84,7 +84,7 @@ impl Plugin for ProfilePlugin {
 }
 
 /// What the profile remembers between updates. Server only.
-#[derive(Resource, Debug)]
+#[derive(Resource, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Tracker {
     pub reputation: f32,
     pub class: ClassRank,
@@ -96,6 +96,7 @@ pub struct Tracker {
     /// `Traffic` at the last count, to see what changed.
     seen_traffic: Option<Traffic>,
     /// The thought last counted per customer, by when it started.
+    #[serde(with = "protocol::save::entity_keys")]
     counted: HashMap<Entity, u64>,
     last_update: Option<u64>,
     /// Promotions decided and not yet announced.
