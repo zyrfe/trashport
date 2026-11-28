@@ -508,7 +508,9 @@ pub(crate) fn rebuild_choices(
             })
             .collect(),
         Tool::Object => {
-            let mut defs: Vec<&protocol::defs::ObjectDef> = data.objects.iter().collect();
+            // Scenery such as rubble is only ever cleared, never placed.
+            let mut defs: Vec<&protocol::defs::ObjectDef> =
+                data.objects.iter().filter(|def| def.buildable).collect();
             // What the selected room still needs, first.
             defs.sort_by_key(|def| !def.tags.iter().any(|tag| needed.contains(tag)));
             defs.into_iter()

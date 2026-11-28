@@ -34,7 +34,9 @@ fn act(app: &mut App, step: &str) -> bool {
         "fair_drinks" => fix_drinks(app),
         "hire_janitor" => hire(app, StaffRole::Janitor),
         "fix_food" => hire(app, StaffRole::Technician),
-        "free_cabinet" => free_cabinet(app),
+        "clear_rubble" => clear_rubble(app),
+        "patch_wall" => patch_wall(app),
+        "flip_sign" => set_open(app, true),
         "build_bench" => {
             if wallet(app) < Money::credits(1500) {
                 return false;

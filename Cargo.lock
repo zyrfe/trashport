@@ -5772,6 +5772,7 @@ dependencies = [
  "pests",
  "protocol",
  "research",
+ "rooms",
  "save",
  "serde",
  "wear",

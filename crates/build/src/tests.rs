@@ -16,6 +16,7 @@ fn data() -> GameData {
         kind: Default::default(),
         stocks: Vec::new(),
         tags: Vec::new(),
+        buildable: true,
     };
     GameData {
         objects: vec![

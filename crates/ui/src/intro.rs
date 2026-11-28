@@ -1,12 +1,14 @@
 //! The scenario's introduction: a card shown once when a game begins (not
 //! when a save is loaded, nor to someone joining a game long under way),
 //! with the scenario's name, a few sentences and a "Let's go" button. Esc
-//! or Enter dismiss it too. It sits on the right under the HUD, where the
-//! inspector opens, so the station stays in view; it leaves the world
-//! clickable around it and pauses nothing.
+//! or Enter dismiss it too. It sits in the middle of the screen over a dim
+//! backdrop that keeps clicks off the world, and the game waits, paused,
+//! until it is dismissed. With company the game cannot pause, so it runs.
 
 use bevy::prelude::*;
 use bevy::ui_widgets::Activate;
+use protocol::clock::{GameClock, GameSpeed, SetSpeed};
+use protocol::players::Player;
 
 use crate::style::*;
 
@@ -29,6 +31,9 @@ pub struct IntroState {
     pub suppressed: bool,
     /// `--intro`: keep it open for screenshots, whatever is pressed.
     pub hold: bool,
+    /// The speed to go back to once the card closes, while the card holds
+    /// the game paused.
+    pub resume: Option<GameSpeed>,
 }
 
 #[derive(Component)]
@@ -45,14 +50,17 @@ pub(crate) fn intro_card() -> impl Bundle {
     (
         Node {
             position_type: PositionType::Absolute,
-            right: px(12),
-            top: px(152),
+            width: percent(100),
+            height: percent(100),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
             display: Display::None,
             ..default()
         },
+        // The backdrop takes the pointer, so the world waits with the game.
+        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.35)),
         IntroCard,
         GlobalZIndex(26),
-        Pickable::IGNORE,
         children![(
             Node {
                 flex_direction: FlexDirection::Column,
@@ -185,6 +193,35 @@ pub(crate) fn on_intro_activate(
 ) {
     if go.contains(activate.entity) {
         dismiss(&mut state);
+    }
+}
+
+/// Pauses the game while the card is open, and puts the speed back when it
+/// closes. Only alone: with other players pausing is refused, so the card
+/// does not ask.
+pub(crate) fn pause_for_intro(
+    mut state: ResMut<IntroState>,
+    clock: Option<Res<GameClock>>,
+    players: Query<(), With<Player>>,
+    mut set_speed: MessageWriter<SetSpeed>,
+) {
+    if state.open && state.resume.is_none() {
+        if players.iter().count() > 1 {
+            return;
+        }
+        // A game just begun may not have its first speed request applied
+        // yet, so a paused clock resumes at normal speed.
+        let resume = clock
+            .map(|clock| clock.speed)
+            .filter(|speed| *speed != GameSpeed::Paused)
+            .unwrap_or(GameSpeed::Normal);
+        state.resume = Some(resume);
+        set_speed.write(SetSpeed(GameSpeed::Paused));
+        info!("intro: paused until dismissed");
+    } else if !state.open
+        && let Some(resume) = state.resume.take()
+    {
+        set_speed.write(SetSpeed(resume));
     }
 }
 

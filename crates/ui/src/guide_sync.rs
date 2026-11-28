@@ -44,6 +44,7 @@ pub fn pointer_of(pointer: &GuidePointer) -> Pointer {
             HudPanel::Rooms => HudTarget::Rooms,
             HudPanel::Port => HudTarget::Port,
             HudPanel::Overlay => HudTarget::Overlay,
+            HudPanel::Sign => HudTarget::Sign,
         }),
         GuidePointer::BuildTool(tool) => Pointer::Tool(match tool {
             BuildTool::Floor => ToolTarget::Floor,

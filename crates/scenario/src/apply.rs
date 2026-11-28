@@ -11,6 +11,8 @@ use protocol::build::BuildCommand;
 use protocol::clock::GameClock;
 use protocol::coords::{Level, Rotation, TilePos, TileRect, Vertex, WallRun};
 use protocol::defs::{GameData, ObjectLayer};
+use protocol::rooms::RoomCommand;
+use rooms::RoomContext;
 use protocol::economy::{Money, PortSettings, Stock, Wallet};
 use protocol::fields::FieldKind;
 use protocol::grime::Bin;
@@ -83,6 +85,11 @@ pub fn apply_scenario(world: &mut World, id: &str) -> Result<(), ScenarioError> 
         anchor(world).ok_or_else(|| error(String::new(), "the site is not ready".into()))?;
     for (i, step) in def.build.iter().enumerate() {
         let entry = || format!("build step {}, {}", i + 1, describe_build(step));
+        if let Some(command) = room_command(anchor, step) {
+            designate(world, &command).map_err(|reason| error(entry(), reason))?;
+            world.flush();
+            continue;
+        }
         let command =
             build_command(&data, anchor, step).map_err(|reason| error(entry(), reason))?;
         let plan = plan(world, &command).map_err(|reason| error(entry(), reason))?;
@@ -180,6 +187,11 @@ pub fn building_cost(data: &GameData, def: &ScenarioDef) -> Money {
                     .map_or(0, |d| d.cost * len as i64)
             }
             ScenarioBuild::Object { object, .. } => data.object(object).map_or(0, |d| d.cost),
+            ScenarioBuild::Room { room, from, to, .. } => {
+                let tiles = ((from.0 - to.0).abs() + 1) * ((from.1 - to.1).abs() + 1);
+                data.room_type(room)
+                    .map_or(0, |d| d.cost_per_tile * tiles as i64)
+            }
         };
     }
     Money::credits(total)
@@ -196,6 +208,9 @@ fn describe_build(step: &ScenarioBuild) -> String {
             format!("Walls `{wall}` from {from:?} to {to:?}")
         }
         ScenarioBuild::Object { object, at, .. } => format!("Object `{object}` at {at:?}"),
+        ScenarioBuild::Room { room, from, to, .. } => {
+            format!("Room `{room}` from {from:?} to {to:?}")
+        }
     }
 }
 
@@ -210,9 +225,9 @@ fn describe_condition(condition: &StartCondition) -> String {
         | StartCondition::Broken { at, .. } => format!("{} at {at:?}", condition.label()),
         StartCondition::Nest { at, pest, .. } => format!("Nest of `{pest}` at {at:?}"),
         StartCondition::Staff { role, count } => format!("Staff {count} {role:?}"),
-        StartCondition::ResearchPoints(_) | StartCondition::LandingFee(_) => {
-            condition.label().to_owned()
-        }
+        StartCondition::ResearchPoints(_)
+        | StartCondition::LandingFee(_)
+        | StartCondition::Open(_) => condition.label().to_owned(),
     }
 }
 
@@ -280,7 +295,40 @@ pub fn build_command(
                 rotation: Rotation::quarter_turns(*turns),
             }
         }
+        ScenarioBuild::Room { .. } => {
+            return Err("a room is designated, not built: see `room_command`".into());
+        }
     })
+}
+
+/// The room command a `Room` step stands for; `None` for any other step.
+pub fn room_command(anchor: TilePos, step: &ScenarioBuild) -> Option<RoomCommand> {
+    let ScenarioBuild::Room {
+        room,
+        from,
+        to,
+        level,
+        name,
+    } = step
+    else {
+        return None;
+    };
+    Some(RoomCommand::Designate {
+        rect: TileRect::from_corners(tile_at(anchor, *from, *level), tile_at(anchor, *to, *level)),
+        kind: room.clone(),
+        name: name.clone(),
+    })
+}
+
+/// Designates a room with the room rules, as the server would for a
+/// player but with no owner and nothing charged.
+fn designate(world: &mut World, command: &RoomCommand) -> Result<(), String> {
+    let plan = {
+        let ctx = RoomContext::from_world(world).ok_or("there are no rooms in this game")?;
+        rooms::plan(&ctx, command).map_err(|reason| reason.to_string())?
+    };
+    rooms::apply_plan(world, &plan, None).ok_or("the room has no tiles")?;
+    Ok(())
 }
 
 /// Validates a command with the build rules. Every tile or edge must
@@ -519,6 +567,12 @@ fn apply_condition(
                 .get_resource_mut::<PortSettings>()
                 .ok_or("there is no landing fee in this game")?
                 .landing_fee = *fee;
+        }
+        StartCondition::Open(open) => {
+            world
+                .get_resource_mut::<PortSettings>()
+                .ok_or("there is no sign in this game")?
+                .open = *open;
         }
     }
     Ok(Applied::Done)

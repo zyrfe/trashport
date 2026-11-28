@@ -26,6 +26,9 @@
 //                  locker, workbench, decor, sign, bin. Room types in
 //                  rooms.ron require and reward objects by tag. A model's
 //                  `<tag>_N` sockets (seat_1, seat_2) count as that many places.
+// buildable:       whether players can place it (default true). Scenery a
+//                  scenario leaves lying about, like rubble, is false: it is
+//                  not in the build menu but can be bulldozed.
 [
     (
         id: "drink_cabinet",
@@ -307,5 +310,14 @@
         footprint: (1, 1),
         cost: 100,
         tags: ["sign"],
+    ),
+    // Scenery a scenario leaves lying about. Bulldozing it refunds nothing.
+    (
+        id: "rubble",
+        name: "Rubble",
+        category: props,
+        footprint: (2, 1),
+        cost: 0,
+        buildable: false,
     ),
 ]

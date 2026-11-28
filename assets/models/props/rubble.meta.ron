@@ -1,0 +1,8 @@
+(
+    id: "rubble",
+    category: "props",
+    bounds: (min: (-1.0084, 0.0, -0.5198), max: (0.9979, 0.9597, 0.4926)),
+    sockets: {},
+    animations: [],
+    triangles: 2736,
+)

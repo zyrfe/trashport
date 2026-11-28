@@ -196,6 +196,7 @@ pub(crate) struct Targets<'w, 's> {
             Has<crate::hud::RoomsButton>,
             Has<crate::hud::ClassChip>,
             Has<crate::hud::OverlayButton>,
+            Has<crate::sign::SignBoard>,
         ),
     >,
     tools: Query<'w, 's, (Entity, &'static crate::toolbar::ToolButton)>,
@@ -210,13 +211,14 @@ impl Targets<'_, '_> {
     fn hud(&self, target: HudTarget) -> Option<Entity> {
         self.hud
             .iter()
-            .find(|(_, staff, research, ledger, rooms, port, overlay)| match target {
+            .find(|(_, staff, research, ledger, rooms, port, overlay, sign)| match target {
                 HudTarget::Staff => *staff,
                 HudTarget::Research => *research,
                 HudTarget::Ledger => *ledger,
                 HudTarget::Rooms => *rooms,
                 HudTarget::Port => *port,
                 HudTarget::Overlay => *overlay,
+                HudTarget::Sign => *sign,
             })
             .map(|(entity, ..)| entity)
     }
@@ -261,6 +263,7 @@ pub(crate) fn resolve_pointer(
     room_tool: Res<RoomTool>,
     panels: PanelFlags,
     overlay: Res<view::surface::TileOverlay>,
+    settings: Option<Res<protocol::economy::PortSettings>>,
     view: Res<ViewLevel>,
     cameras: Query<&OrbitCamera>,
     objects: Query<(
@@ -286,6 +289,8 @@ pub(crate) fn resolve_pointer(
                 HudTarget::Rooms => panels.rooms.open,
                 HudTarget::Port => panels.port.open,
                 HudTarget::Overlay => overlay.channel.is_some(),
+                // Pointed at while it still says closed.
+                HudTarget::Sign => settings.is_none_or(|s| s.open),
             };
             if !open {
                 next.outline = targets.hud(*target);

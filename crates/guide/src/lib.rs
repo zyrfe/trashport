@@ -44,7 +44,7 @@ use protocol::build::PlacedObject;
 use protocol::clock::GameClock;
 use protocol::coords::TilePos;
 use protocol::defs::GameData;
-use protocol::economy::{Ledger, Money, Stock};
+use protocol::economy::{Ledger, Money, PortSettings, Stock};
 use protocol::feedback::CommandRejected;
 use protocol::grime::Cleanliness;
 use protocol::guide::{
@@ -459,6 +459,7 @@ fn update_guide(world: &mut World) {
                 traffic: world.get_resource::<Traffic>(),
                 cleanliness: world.get_resource::<Cleanliness>(),
                 roster: world.get_resource::<StaffRoster>(),
+                settings: world.get_resource::<PortSettings>(),
                 objects: &objects,
             };
             guide.advance(data, &facts);

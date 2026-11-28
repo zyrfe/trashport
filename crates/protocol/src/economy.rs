@@ -543,11 +543,29 @@ pub struct Sold {
 
 /// Port-wide settings the player controls. A replicated resource owned by
 /// the server.
-#[derive(Resource, Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Resource, Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct PortSettings {
     /// Charged to each ship when it docks. Higher fees make ships come less
     /// often. Zero is allowed.
     pub landing_fee: Money,
+    /// The sign on the door. While closed no new ship is sent in, and one
+    /// circling leaves without counting against the port; ships already
+    /// down finish their visit. Saves from before the sign are open.
+    #[serde(default = "open")]
+    pub open: bool,
+}
+
+impl Default for PortSettings {
+    fn default() -> Self {
+        Self {
+            landing_fee: Money::ZERO,
+            open: true,
+        }
+    }
+}
+
+fn open() -> bool {
+    true
 }
 
 /// A client's request to change prices and orders. The server validates it
@@ -577,6 +595,8 @@ pub enum EconomyCommand {
     RestockNow { object: TilePos, slot: usize },
     /// Set the landing fee. Must not be negative.
     SetLandingFee { fee: Money },
+    /// Turn the sign: open for business, or closed to new ships.
+    SetOpen { open: bool },
 }
 
 #[cfg(test)]

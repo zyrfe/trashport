@@ -1,10 +1,11 @@
-//! The inherited station. Left alone for a game day it limps along: a ship
-//! lands and gets little or no fuel, crews refuse the drinks, nobody reaches
-//! the walled-up cabinet and the broken food cabinet sells nothing, for a
-//! small profit and no pests. A scripted player who fixes each problem in
-//! order through real commands finishes each guide step as its fix lands,
-//! is paid each reward once, and does better every day after than the
-//! do-nothing day. Over the network a joined client sees the scenario, the
+//! The inherited station. It starts closed: no ship comes until the sign
+//! is turned. Opened and otherwise left alone for a game day it limps
+//! along: a ship lands and gets little or no fuel, crews refuse the drinks,
+//! the toilet block with its storm-blown wall does not work and the broken
+//! food cabinet sells nothing, for a small profit and no pests. A scripted
+//! player who fixes each problem in order through real commands, and only
+//! then opens, finishes each guide step as its fix lands, is paid each
+//! reward once, and does better every day after than the do-nothing day. Over the network a joined client sees the scenario, the
 //! guide and the steps being done, and can skip one.
 //!
 //! ```text
@@ -30,7 +31,9 @@ use sim::protocol::guide::{
     GuideCommand, GuidePointer, GuideState, GuideStepCompleted, InspectorControl, StepState,
 };
 use sim::protocol::jobs::StaffRole;
+use sim::protocol::rooms::{RoomProblem, Side};
 use sim::protocol::scenario::ScenarioInfo;
+use sim::protocol::ships::Traffic;
 use sim::protocol::site::Site;
 use sim::protocol::wear::OutOfOrder;
 use sim::scenario::StartingScenario;
@@ -48,9 +51,11 @@ fn reachable(app: &App, spot: (i32, i32)) -> bool {
     )
 }
 
-/// Runs the inherited station untouched to the end of its first day.
+/// Runs the inherited station, opened at once and otherwise untouched, to
+/// the end of its first day.
 fn do_nothing_day() -> DayRow {
     let mut app = inherited();
+    set_open(&mut app, true);
     let mut log = DayLog::default();
     run_to_end_of_day(&mut app, 1, &mut log);
     log.days[0].clone()
@@ -66,19 +71,41 @@ fn left_alone_it_limps_along() {
         "inherited_station"
     );
 
-    // The walled-up cabinet cannot be walked to, by the same route check
-    // customers use; the shed's cabinets can.
-    assert!(!reachable(&app, WALLED_DRINKS), "the lean-to is sealed");
+    // The shed's cabinets can be walked to, by the same route check
+    // customers use.
     assert!(reachable(&app, DRINKS) && reachable(&app, FOOD));
+    // The toilet block is a room from the start, with its stalls reached
+    // through the hatch, but it does not work: its east side is a hole
+    // wider than any doorway, with the fallen wall lying across it.
+    assert!(reachable(&app, STALL), "in through the hatch");
     {
         let nav = app.world().resource::<NavGrid>();
         let ramp = at(&app, RAMP.0, RAMP.1);
-        let lean_to = at(&app, WALLED_DRINKS.0 + 1, WALLED_DRINKS.1);
-        let shed = at(&app, DRINKS.0 + 1, DRINKS.1);
-        assert!(nav.is_walkable(ramp) && nav.is_walkable(lean_to));
-        assert!(nav.find_path(ramp, lean_to).is_none(), "no way in");
-        assert!(nav.find_path(ramp, shed).is_some(), "the shed is open");
+        let outside = at(&app, HATCH.0, HATCH.1);
+        let inside = at(&app, HATCH.0, HATCH.1 - 1);
+        assert!(nav.find_path(ramp, outside).is_some());
+        let path = nav.find_path(outside, inside).expect("the hatch opens");
+        assert!(path.len() <= 3, "straight through the hatch: {path:?}");
     }
+    for spot in RUBBLE {
+        let rubble = entity_at(&app, spot);
+        let def = &app.world().resource::<ObjectIndex>().get(rubble).unwrap().def;
+        assert_eq!(def, "rubble");
+    }
+    let (name, status) = toilet_block(&mut app);
+    assert_eq!(name, "Vexa's Throne Room");
+    assert!(!status.working);
+    assert!(
+        status
+            .problems
+            .iter()
+            .any(|p| matches!(p, RoomProblem::EntranceTooWide { side: Side::East, .. })),
+        "the east side is open: {status:?}"
+    );
+    // Closed: nothing lands for a game hour and more.
+    assert!(!is_open(&app), "the sign says closed");
+    run(&mut app, 1200, &mut DayLog::default());
+    assert_eq!(app.world().resource::<Traffic>().landed, 0, "nobody lands");
     // The guide opens on the first two problems, pointing at them.
     step(&mut app);
     let tank = at(&app, TANK.0, TANK.1);
@@ -104,12 +131,14 @@ fn left_alone_it_limps_along() {
         }
     );
     assert_eq!(state.step("first_ship").unwrap().state, StepState::Locked);
+    assert_eq!(state.step("flip_sign").unwrap().state, StepState::Locked);
     assert!(
         state.step("build_kit").is_none(),
         "the empty lot's step is not here"
     );
 
-    // Two days alone.
+    // Opened, then two days alone.
+    set_open(&mut app, true);
     let mut log = DayLog::default();
     let mut nests_by = Vec::new();
     while log.days.len() < 2 {
@@ -142,9 +171,8 @@ fn left_alone_it_limps_along() {
     );
     assert!(day.refused(&data, GoodKind::Drink) >= 3);
     assert_eq!(day.units_sold(&data, GoodKind::Drink), 0);
-    // Nobody reaches the walled-up cabinet; the food cabinet sells nothing.
-    let walled = stock_at(&app, WALLED_DRINKS);
-    assert!(walled.slots.iter().all(|s| s.units == 12), "{walled:?}");
+    // The toilet block still does not work; the food cabinet sells nothing.
+    assert!(!toilet_block(&mut app).1.working);
     assert_eq!(day.units_sold(&data, GoodKind::Food), 0);
     let food = entity_at(&app, FOOD);
     assert!(
@@ -212,15 +240,13 @@ fn a_player_fixes_it_step_by_step() {
     // 2. Prices: done within a guide update.
     let took = fix(&mut app, "fair_drinks", 30, &mut log, fix_drinks);
     assert!(took <= 20);
-    // The next ship goes away full.
-    let took = until_done(&mut app, "first_ship", 3600, &mut log);
-    eprintln!("  first_ship     done {took} ticks later");
-    // 3, 4. Staff.
+    // Chapter two: staff, the toilet block, and the mess, all while closed.
     assert_eq!(
         step_state(&app, "hire_janitor"),
         StepState::Active,
         "chapter two is open"
     );
+    assert!(!is_open(&app));
     fix(&mut app, "hire_janitor", 30, &mut log, |app| {
         hire(app, StaffRole::Janitor)
     });
@@ -232,24 +258,52 @@ fn a_player_fixes_it_step_by_step() {
             .get::<OutOfOrder>(entity_at(&app, FOOD))
             .is_none()
     );
-    // 5. The walled-up cabinet.
-    fix(&mut app, "free_cabinet", 30, &mut log, free_cabinet);
-    assert!(reachable(&app, WALLED_DRINKS));
-    // The janitor brings the rating up.
+    // 5. The toilet block. Walling the hole first fails where the rubble
+    // lies across it.
+    let east = |app: &App, z: i32| {
+        let a = at(app, 2, z);
+        a.west_edge()
+    };
+    patch_wall(&mut app);
+    step(&mut app);
+    {
+        let grid = app.world().resource::<sim::grid::Grid>();
+        assert!(
+            !grid.has_wall(east(&app, -11)) && !grid.has_wall(east(&app, -10)),
+            "no wall through the rubble"
+        );
+    }
+    assert!(!toilet_block(&mut app).1.working);
+    fix(&mut app, "clear_rubble", 30, &mut log, clear_rubble);
+    fix(&mut app, "patch_wall", 30, &mut log, patch_wall);
+    let (_, status) = toilet_block(&mut app);
+    assert!(status.working, "{status:?}");
+    // The janitor brings the rating up, with no customers to undo it.
     until_done(&mut app, "spruce_up", 3600, &mut log);
+    assert_eq!(app.world().resource::<Traffic>().landed, 0, "still closed");
+    // Chapter three: open up, and the next ship goes away full.
+    fix(&mut app, "flip_sign", 30, &mut log, |app| set_open(app, true));
+    let took = until_done(&mut app, "first_ship", 3600, &mut log);
+    eprintln!("  first_ship     done {took} ticks later");
     // 6. Research.
     fix(&mut app, "build_bench", 60, &mut log, build_bench);
     fix(&mut app, "fund_research", 30, &mut log, fund_research);
     until_done(&mut app, "first_project", 3600, &mut log);
-    // Chapter four is open; the Truck Stop may well have come already.
+    // The next chapter is open; the Truck Stop may well have come already.
     assert_ne!(
         step_state(&app, "truck_stop"),
         StepState::Locked,
-        "chapter four is open"
+        "the move-up chapter is open"
     );
 
+    // Crews use the toilets, through the hatch.
+    let mut most_in_toilets = 0;
     for day in 1..=4 {
-        run_to_end_of_day(&mut app, day, &mut log);
+        while log.days.len() < day as usize {
+            step(&mut app);
+            log.watch(&mut app);
+            most_in_toilets = most_in_toilets.max(customers_in_toilets(&mut app));
+        }
     }
     log.print("fixed");
     eprintln!(
@@ -282,13 +336,7 @@ fn a_player_fixes_it_step_by_step() {
             .sum::<u32>()
     };
     assert!(sold(GoodKind::Drink) > 0 && sold(GoodKind::Food) > 0);
-    assert!(
-        stock_at(&app, WALLED_DRINKS)
-            .slots
-            .iter()
-            .any(|s| s.units < 12),
-        "the freed cabinet sells"
-    );
+    assert!(most_in_toilets > 0, "customers go in to the toilets");
     let ledger = app.world().resource::<Ledger>().clone();
     assert_eq!(
         wallet(&app) - START,

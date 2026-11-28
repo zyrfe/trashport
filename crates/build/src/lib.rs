@@ -219,6 +219,8 @@ pub enum BuildRejection {
     DoorwayBlocked(String),
     /// A doorway upstairs needs floor to step onto on both sides.
     DoorwayNeedsFloor,
+    /// Scenery players cannot place, such as rubble.
+    NotBuildable(String),
 }
 
 impl fmt::Display for BuildRejection {
@@ -245,6 +247,7 @@ impl fmt::Display for BuildRejection {
             BuildRejection::DoorwayNeedsFloor => {
                 write!(f, "A doorway needs floor on both sides")
             }
+            BuildRejection::NotBuildable(name) => write!(f, "{name} cannot be built"),
         }
     }
 }
@@ -427,6 +430,10 @@ pub fn plan(
                 .data
                 .object(def)
                 .ok_or_else(|| BuildRejection::UnknownDefinition(def.clone()))?;
+            // Scenery is the server's to place; players can only clear it.
+            if owner.is_some() && !def.buildable {
+                return Err(BuildRejection::NotBuildable(def.name.clone()));
+            }
             let object = PlacedObject {
                 def: def.id.clone(),
                 origin: *origin,

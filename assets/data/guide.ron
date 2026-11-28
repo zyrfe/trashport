@@ -32,6 +32,8 @@
 //                Cleanliness(n)        the rating, 0 to 100
 //                Reachable("id")       customers can walk to every object
 //                                      of that id, and there is one
+//                Cleared("id")         no object of that id is left
+//                PortOpen              the sign on the door says open
 //                ResearchFunded        a bench, funding on, a project chosen
 //                Class("id")           port_classes.ron class reached
 //                ShipsWaiting(n)       ships that found every pad taken
@@ -49,7 +51,7 @@
 //                Nothing
 //                Object(selector)      a placed object
 //                ObjectKind("id")      any object of that id
-//                Panel(Staff | Research | Ledger | Rooms | Port | Overlay)
+//                Panel(Staff | Research | Ledger | Rooms | Port | Overlay | Sign)
 //                BuildTool(Floor | Wall | Bulldoze | Object("id") | Room("id"))
 //                Inspector(control: Price | AutoRestock | RestockNow | LandingFee,
 //                          object: Some(selector))
@@ -67,6 +69,7 @@
     chapters: [
         (id: "lights_on", title: "Keep the lights on"),
         (id: "clean_up", title: "Clean up this dump"),
+        (id: "open_up", title: "Open for business"),
         (id: "get_clever", title: "Get clever"),
         (id: "move_up", title: "Move up in the world"),
         (id: "own_two_feet", title: "You're on your own"),
@@ -76,7 +79,7 @@
         (
             id: "build_kit",
             chapter: "lights_on",
-            title: "Open for business",
+            title: "Pad, pump and tank",
             hint: "Open the build menu and place a landing pad, a fuel pump right by its fuel point, a fuel tank and a drinks cabinet.",
             condition: All([
                 Objective(LandingPads(1)),
@@ -107,16 +110,6 @@
             reward: 75,
             pointer: Inspector(control: Price, object: Some(Reachable("drink_cabinet"))),
             scenarios: ["inherited_station"],
-        ),
-        (
-            id: "first_ship",
-            chapter: "lights_on",
-            title: "Fill 'er up",
-            hint: "Wait for the next ship to land. Send it off with every litre it asked for.",
-            condition: Objective(ShipsServed(1)),
-            requires: ["fill_tank", "build_kit"],
-            reward: 100,
-            pointer: Object(Of("landing_pad")),
         ),
         // -- Clean up this dump
         (
@@ -160,14 +153,46 @@
             scenarios: ["empty"],
         ),
         (
-            id: "free_cabinet",
+            id: "clear_rubble",
             chapter: "clean_up",
-            title: "Let the fizz out",
-            hint: "A drinks cabinet is walled up behind the shed where nobody can reach it. Bulldoze one of its walls, or move the cabinet somewhere customers can walk to.",
-            condition: Reachable("drink_cabinet"),
-            reward: 150,
-            pointer: Object(Unreachable("drink_cabinet")),
+            title: "Storm damage",
+            hint: "Last week's dust storm knocked the side off the toilet block, and the wall is lying in the hole. Pick Bulldoze and click each heap of rubble to haul it away.",
+            condition: Cleared("rubble"),
+            reward: 75,
+            pointer: Object(Of("rubble")),
             scenarios: ["inherited_station"],
+        ),
+        (
+            id: "patch_wall",
+            chapter: "clean_up",
+            title: "A little privacy",
+            hint: "Nobody will use a toilet with no wall. Pick the Wall tool and drag along the gap on the toilet block's east side to close it. Crews come in through the hatch.",
+            condition: Objective(WorkingRooms(kind: "restroom", count: 1)),
+            requires: ["clear_rubble"],
+            reward: 150,
+            pointer: BuildTool(Wall),
+            scenarios: ["inherited_station"],
+        ),
+        // -- Open for business
+        (
+            id: "flip_sign",
+            chapter: "open_up",
+            title: "Flip the sign",
+            hint: "The place is fit for customers. Click the CLOSED sign at the top of the screen to turn it to OPEN, and ships will start landing.",
+            condition: PortOpen,
+            reward: 50,
+            pointer: Panel(Sign),
+            scenarios: ["inherited_station"],
+        ),
+        (
+            id: "first_ship",
+            chapter: "open_up",
+            title: "Fill 'er up",
+            hint: "Wait for the next ship to land. Send it off with every litre it asked for.",
+            condition: Objective(ShipsServed(1)),
+            requires: ["fill_tank", "build_kit", "flip_sign"],
+            reward: 100,
+            pointer: Object(Of("landing_pad")),
         ),
         // -- Get clever
         (

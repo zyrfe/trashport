@@ -129,6 +129,10 @@ pub enum GuideCondition {
     /// Customers can walk to every object of this id (an id in
     /// `objects.ron`), and there is at least one.
     Reachable(String),
+    /// No object of this id is left standing: rubble hauled away.
+    Cleared(String),
+    /// The sign on the door says open (`PortSettings::open`).
+    PortOpen,
     /// Research is under way: a bench stands, funding is not off and paid
     /// for, and a project is active.
     ResearchFunded,
@@ -219,6 +223,8 @@ pub enum HudPanel {
     Port,
     /// The overlays, such as cleanliness.
     Overlay,
+    /// The open/closed sign hanging from the top of the screen.
+    Sign,
 }
 
 /// A build tool, with what it builds where that matters.

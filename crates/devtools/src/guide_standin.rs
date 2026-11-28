@@ -101,8 +101,8 @@ pub fn standin_guide() -> GuideView {
                         Pointer::Hud(HudTarget::Staff),
                     ),
                     step(
-                        "walled",
-                        "Free the walled-in cabinet",
+                        "rubble",
+                        "Storm damage",
                         "",
                         Locked,
                         None,

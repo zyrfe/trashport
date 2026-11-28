@@ -97,6 +97,11 @@ pub struct ObjectDef {
     /// `decor`. Room types in `rooms.ron` require and reward objects by tag.
     #[serde(default)]
     pub tags: Vec<String>,
+    /// Whether players can place it. Scenery a scenario leaves lying
+    /// about, such as rubble, is not in the build menu and is refused from
+    /// players, but can still be bulldozed.
+    #[serde(default = "default_true")]
+    pub buildable: bool,
 }
 
 /// What the simulation uses an object for.

@@ -159,6 +159,7 @@ fn open_books(mut commands: Commands) {
     commands.spawn((
         PortSettings {
             landing_fee: tuning::DEFAULT_LANDING_FEE,
+            open: true,
         },
         Replicated,
     ));
@@ -1151,6 +1152,12 @@ fn receive_economy_commands(
                     }
                     if settings.landing_fee != *fee {
                         settings.landing_fee = *fee;
+                    }
+                }
+                EconomyCommand::SetOpen { open } => {
+                    if settings.open != *open {
+                        settings.open = *open;
+                        info!("the port is {}", if *open { "open" } else { "closed" });
                     }
                 }
             }

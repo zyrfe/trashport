@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use protocol::coords::TilePos;
 use protocol::defs::GameData;
-use protocol::economy::{GoodKind, Ledger, Stock};
+use protocol::economy::{GoodKind, Ledger, PortSettings, Stock};
 use protocol::grime::Cleanliness;
 use protocol::guide::{
     GuideCondition, GuideDefs, GuidePointer, ObjectSelector, PointerDef, StepProgress,
@@ -40,6 +40,7 @@ pub struct Facts<'a> {
     pub traffic: Option<&'a Traffic>,
     pub cleanliness: Option<&'a Cleanliness>,
     pub roster: Option<&'a StaffRoster>,
+    pub settings: Option<&'a PortSettings>,
     /// Every placed object, by where it stands (level, row, column).
     pub objects: &'a [ObjectFact],
 }
@@ -186,6 +187,10 @@ pub fn judge(condition: &GuideCondition, facts: &Facts, activated: Option<u64>) 
                 }),
             }
         }
+        GuideCondition::Cleared(object) => {
+            Judgement::flag(!facts.objects.iter().any(|o| &o.def == object))
+        }
+        GuideCondition::PortOpen => Judgement::flag(facts.settings.is_some_and(|s| s.open)),
         GuideCondition::ResearchFunded => Judgement::flag(facts.research.is_some_and(|r| {
             r.benches > 0 && r.funding != Funding::Off && !r.unpaid && r.active.is_some()
         })),
@@ -386,7 +391,9 @@ fn check_condition(data: &GameData, condition: &GuideCondition) -> Result<(), St
             }
             _ => Ok(()),
         },
-        GuideCondition::Reachable(object) => check_object(data, object),
+        GuideCondition::Reachable(object) | GuideCondition::Cleared(object) => {
+            check_object(data, object)
+        }
         GuideCondition::Class(id) => data
             .profile
             .rank_of(id)

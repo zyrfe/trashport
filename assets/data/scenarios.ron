@@ -22,6 +22,11 @@
 //                                    its turned footprint at (x, z), turned
 //                                    n quarter turns (0 faces +z, 1 +x,
 //                                    2 -z, 3 -x)
+//                  Room(room: "id", from: (x, z), to: (x, z), name: Some("..."))
+//                                    rooms.ron id designated over a
+//                                    rectangle of floor, corners included,
+//                                    through the room rules; the name is
+//                                    optional
 //                Each takes `level: n` too; the ground is 0.
 //   conditions:  the state things are left in, applied in order after the
 //                build. Objects are named by any tile they cover. Each is
@@ -45,6 +50,9 @@
 //                  Staff(role: Janitor, count: n)   no hiring fee
 //                  ResearchPoints(points)
 //                  LandingFee(credits)
+//                  Open(bool)        the sign on the door; false starts
+//                                    the port closed, so no ship comes
+//                                    until the player turns it
 //   wallet:      the balance at the start, or the economy's default
 //
 // Every (x, z) is in tiles from the site's start focus, rounded down: on
@@ -59,12 +67,14 @@
     (
         id: "inherited_station",
         name: "The Inheritance",
-        intro: "Great-Aunt Vexa has left you her gas station, a dented pump and several debts she describes as emotional. She left in a hurry, mid-sandwich, with the drinks priced for royalty and the tank running on fumes. Fix the place up before the customers notice.",
+        intro: "Great-Aunt Vexa has left you her gas station, a dented pump and several debts she describes as emotional. The tank is dry, the drinks are priced for royalty, the food cabinet is singing to itself, and last week's dust storm knocked the side off the toilet block. The sign on the door says CLOSED, so nobody lands while you sort it out. The guide on the left has the list; flip the sign when you're ready for customers.",
         // A pad with its pump and tank east of the start focus; west of
         // the pad, where crews come down the ramp, a concrete apron with a
         // bench and a bin, and a corrugated shed open to the east with a
-        // drinks and a food cabinet against its back wall. Behind the shed,
-        // a lean-to Vexa walled up with a second drinks cabinet inside.
+        // drinks and a food cabinet against its back wall. North of the
+        // apron, the toilet block: a Relief Station with a sliding hatch
+        // that works, whose east wall came down in a storm and lies across
+        // the hole as rubble.
         build: [
             // The pad covers (5..16, -10..1). Its fuel point is on its east
             // side: the pump stands just east of it, facing the ship.
@@ -73,8 +83,9 @@
             Object(object: "fuel_tank", at: (19, -8), turns: 1),
             Object(object: "pad_light", at: (5, -10)),
             Object(object: "pad_light", at: (16, 1)),
-            // The apron between the pad's west edge and the shed.
-            Floor(floor: "concrete", from: (-1, -7), to: (4, 2)),
+            // The apron between the pad's west edge and the shed, up to the
+            // toilet block's door.
+            Floor(floor: "concrete", from: (-1, -8), to: (4, 2)),
             // The shed: floor (-6..-2, -6..-2), walls north, south and
             // west, open to the east.
             Floor(floor: "concrete", from: (-6, -6), to: (-2, -2)),
@@ -87,15 +98,29 @@
             // A bench at the south end of the apron, its bin beside it.
             Object(object: "bench", at: (0, 0)),
             Object(object: "trash_bin", at: (0, 2)),
-            // The lean-to behind the shed: tiles (-8, -4) and (-7, -4),
-            // closed in on every side, the shed's back wall to the east.
-            Floor(floor: "concrete", from: (-8, -4), to: (-7, -4)),
-            Walls(wall: "rust", from: (-8, -4), to: (-6, -4)),
-            Walls(wall: "rust", from: (-8, -3), to: (-6, -3)),
-            Walls(wall: "rust", from: (-8, -4), to: (-8, -3)),
-            Object(object: "drink_cabinet", at: (-8, -4), turns: 1),
+            // The toilet block: tiles (-1..1, -11..-9). Walls north and
+            // west, and south with a sliding hatch in the middle onto the
+            // apron. The east wall, the line x = 2, is gone: three edges
+            // open, wider than any doorway, so the room is not enclosed.
+            Floor(floor: "tiles", from: (-1, -11), to: (1, -9)),
+            Walls(wall: "corrugated", from: (-1, -11), to: (2, -11)),
+            Walls(wall: "corrugated", from: (-1, -11), to: (-1, -8)),
+            Walls(wall: "corrugated", from: (-1, -8), to: (0, -8)),
+            Walls(wall: "doorway", from: (0, -8), to: (1, -8)),
+            Walls(wall: "corrugated", from: (1, -8), to: (2, -8)),
+            // Two stalls and a sink along the west wall, facing in.
+            Object(object: "toilet_stall", at: (-1, -11), turns: 1),
+            Object(object: "toilet_stall", at: (-1, -10), turns: 1),
+            Object(object: "sink_unit", at: (-1, -9), turns: 1),
+            // The fallen wall, half in and half out across the line x = 2,
+            // so nothing can be built along it until it is cleared.
+            Object(object: "rubble", at: (1, -11)),
+            Object(object: "rubble", at: (1, -10), turns: 2),
+            Room(room: "restroom", from: (-1, -11), to: (1, -9), name: Some("Vexa's Throne Room")),
         ],
         conditions: [
+            // 0. Closed until the player says otherwise.
+            Open(false),
             // 1. The tank is nearly dry and nobody reorders.
             Stock(at: (19, -8), good: "hyperdiesel", units: Some(60), auto_restock: Some(false)),
             // 2. Drinks at twice the fair price.
@@ -115,15 +140,15 @@
             Grime(from: (-4, -6), to: (-2, -2), amount: 72, vary: 10),
             Litter(from: (-6, -6), to: (-2, -2), pieces: 1, every: 3),
             Litter(from: (-1, -7), to: (4, 2), pieces: 1, every: 8),
-            // 5. The walled-up cabinet, fully stocked at fair prices.
-            Stock(at: (-8, -4), good: "sludge_fizz", units: Some(12)),
-            Stock(at: (-8, -4), good: "nebula_nectar", units: Some(12)),
-            Stock(at: (-8, -4), good: "brine_shake", units: Some(12)),
+            // 5. The storm-wrecked toilet block: grit blown in, and the
+            // rubble across the hole (built above).
+            Grime(from: (-1, -11), to: (1, -9), amount: 60, vary: 12),
             // 6. No Tinkering Bench: nothing to set.
         ],
         // Enough to fill the tank (1,368), hire a janitor (150) and a
         // technician (250) and build a Tinkering Bench (1,200), with a
-        // little over for the first restocks, wages and research.
+        // little over for the wall patch, the first restocks, wages and
+        // research.
         wallet: Some(3500),
     ),
 ]

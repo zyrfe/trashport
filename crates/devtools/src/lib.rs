@@ -65,7 +65,8 @@
 //!   real commands, a few seconds after connecting, so the server finishes
 //!   guide steps for screenshots of their toasts: `tank` (auto-restock on
 //!   and restock now for every fuel slot), `drinks` (every drink at its
-//!   fair price), `janitor` and `technician` (hire one). `--guide-skip <id>`
+//!   fair price), `janitor` and `technician` (hire one), `rubble`
+//!   (bulldoze every heap) and `open` (turn the sign). `--guide-skip <id>`
 //!   skips one step the same way the card's Skip button does.
 
 pub mod demo;
@@ -1050,8 +1051,10 @@ fn send_guide_fixes(
     time: Res<Time<Real>>,
     data: Res<GameData>,
     stocks: Query<(&PlacedObject, &Stock)>,
+    placed: Query<&PlacedObject>,
     mut economy: MessageWriter<protocol::economy::EconomyCommand>,
     mut staff: MessageWriter<protocol::peons::StaffCommand>,
+    mut build: MessageWriter<protocol::build::BuildCommand>,
     mut done: Local<bool>,
 ) {
     use protocol::economy::EconomyCommand;
@@ -1107,6 +1110,18 @@ fn send_guide_fixes(
                 staff.write(protocol::peons::StaffCommand::Hire {
                     role: protocol::jobs::StaffRole::Technician,
                 });
+            }
+            "rubble" => {
+                for object in &placed {
+                    if object.def == "rubble" {
+                        build.write(protocol::build::BuildCommand::RemoveObject {
+                            tile: object.origin,
+                        });
+                    }
+                }
+            }
+            "open" => {
+                economy.write(EconomyCommand::SetOpen { open: true });
             }
             other => warn!("guide-fix: nothing known as `{other}`"),
         }

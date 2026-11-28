@@ -1,4 +1,4 @@
-use protocol::economy::{GoodKind, LedgerPeriod, StockSlot};
+use protocol::economy::{GoodKind, LedgerPeriod, PortSettings, StockSlot};
 use protocol::guide::{
     BuildTool, ChapterDef, GuideCondition, GuideDefs, HudPanel, InspectorControl, ObjectSelector,
     PointerDef, StepDef,
@@ -53,6 +53,7 @@ struct World {
     traffic: Traffic,
     cleanliness: Cleanliness,
     roster: StaffRoster,
+    settings: PortSettings,
     objects: Vec<ObjectFact>,
     now: u64,
 }
@@ -70,6 +71,7 @@ impl World {
             traffic: Traffic::default(),
             cleanliness: Cleanliness::default(),
             roster: StaffRoster::default(),
+            settings: PortSettings::default(),
             objects: Vec::new(),
             now: 0,
         }
@@ -85,6 +87,7 @@ impl World {
             traffic: Some(&self.traffic),
             cleanliness: Some(&self.cleanliness),
             roster: Some(&self.roster),
+            settings: Some(&self.settings),
             objects: &self.objects,
         }
     }
@@ -289,6 +292,17 @@ fn cleanliness_reach_and_research() {
     );
     w.objects[1].reachable = true;
     assert!(w.met(&reach));
+
+    let cleared = GuideCondition::Cleared("drink_cabinet".into());
+    assert!(!w.met(&cleared), "two cabinets still stand");
+    w.objects.clear();
+    assert!(w.met(&cleared));
+
+    let open = GuideCondition::PortOpen;
+    assert!(w.met(&open), "a port is open unless the sign is turned");
+    w.settings.open = false;
+    assert!(!w.met(&open));
+    w.settings.open = true;
 
     let funded = GuideCondition::ResearchFunded;
     assert!(!w.met(&funded));

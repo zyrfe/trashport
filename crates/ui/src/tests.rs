@@ -29,6 +29,7 @@ fn app() -> App {
         )))
         .insert_resource(PortSettings {
             landing_fee: Money::credits(20),
+            ..default()
         })
         .init_resource::<Selection>()
         .add_message::<EconomyCommand>()
@@ -1013,6 +1014,7 @@ fn guide_app() -> App {
         .init_resource::<guide::GuideFocus>()
         .init_resource::<pointer::ResolvedPointer>()
         .init_resource::<intro::IntroState>()
+        .add_message::<protocol::clock::SetSpeed>()
         .add_message::<guide::GuideAction>()
         .add_message::<guide::StepDone>()
         .add_message::<pointer::ShowMe>()
@@ -1043,7 +1045,7 @@ fn guide_app() -> App {
                     pointer::apply_show_me,
                 )
                     .chain(),
-                (intro::open_intro, intro::show_intro).chain(),
+                (intro::open_intro, intro::pause_for_intro, intro::show_intro).chain(),
             )
                 .chain(),
         );
@@ -1364,9 +1366,19 @@ fn the_introduction_shows_once_and_enter_or_esc_closes_it() {
     let shown = texts(&mut app);
     assert!(shown.contains(&"The Inheritance".to_owned()), "{shown:?}");
     assert!(shown.contains(&"You own a gas station now.".to_owned()), "{shown:?}");
+    // The game waits for the player while the card is open.
+    let speeds = |app: &mut App| -> Vec<protocol::clock::GameSpeed> {
+        app.world_mut()
+            .resource_mut::<Messages<protocol::clock::SetSpeed>>()
+            .drain()
+            .map(|m| m.0)
+            .collect()
+    };
+    assert_eq!(speeds(&mut app), vec![protocol::clock::GameSpeed::Paused]);
     tap(&mut app, KeyCode::Enter);
     app.update();
     assert!(!intro_shown(&mut app));
+    assert_eq!(speeds(&mut app), vec![protocol::clock::GameSpeed::Normal]);
     // Once only: the same scenario does not bring it back.
     app.world_mut().resource_mut::<ScenarioInfo>().set_changed();
     app.update();

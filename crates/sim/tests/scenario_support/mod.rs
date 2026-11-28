@@ -15,16 +15,16 @@ use sim::protocol::clock::GameClock;
 use sim::protocol::coords::{Rotation, TilePos, TileRect, Vertex, WallRun};
 use sim::protocol::defs::GameData;
 use sim::protocol::economy::{
-    EconomyCommand, GoodKind, Ledger, LedgerPeriod, Money, Stock, Wallet,
+    EconomyCommand, GoodKind, Ledger, LedgerPeriod, Money, PortSettings, Stock, Wallet,
 };
 use sim::protocol::grime::Cleanliness;
 use sim::protocol::guide::{GuideState, StepState};
 use sim::protocol::jobs::StaffRole;
-use sim::protocol::peons::{Peon, PeonStatus, StaffCommand, StaffRoster, Thought};
+use sim::protocol::peons::{Peon, PeonMotion, PeonStatus, StaffCommand, StaffRoster, Thought};
 use sim::protocol::pests::Nest;
 use sim::protocol::profile::PortProfile;
 use sim::protocol::research::{Funding, ResearchCommand};
-use sim::protocol::rooms::RoomCommand;
+use sim::protocol::rooms::{Room, RoomCommand, RoomStatus};
 use sim::protocol::ships::Traffic;
 use sim::protocol::site::Site;
 use sim::scenario::StartingScenario;
@@ -89,7 +89,13 @@ pub const PAD: (i32, i32) = (5, -10);
 pub const TANK: (i32, i32) = (19, -8);
 pub const DRINKS: (i32, i32) = (-6, -5);
 pub const FOOD: (i32, i32) = (-6, -3);
-pub const WALLED_DRINKS: (i32, i32) = (-8, -4);
+/// The toilet block's floor, corner to corner, and its parts.
+pub const TOILETS: ((i32, i32), (i32, i32)) = ((-1, -11), (1, -9));
+pub const STALL: (i32, i32) = (-1, -11);
+/// The two heaps of rubble, half in and half out across the line x = 2.
+pub const RUBBLE: [(i32, i32); 2] = [(1, -11), (1, -10)];
+/// The sliding hatch: the south edge of tile (0, -9).
+pub const HATCH: (i32, i32) = (0, -8);
 pub const BIN: (i32, i32) = (0, 2);
 /// The shed's floor, corner to corner.
 pub const SHED: ((i32, i32), (i32, i32)) = ((-6, -6), (-2, -2));
@@ -273,6 +279,37 @@ impl DayLog {
     }
 }
 
+/// The toilet block's room: its name and status.
+pub fn toilet_block(app: &mut App) -> (String, RoomStatus) {
+    let world = app.world_mut();
+    let mut rooms = world.query::<(&Room, &RoomStatus)>();
+    let (room, status) = rooms
+        .iter(world)
+        .find(|(room, _)| room.kind == "restroom")
+        .expect("the toilet block is a room");
+    (room.name.clone(), status.clone())
+}
+
+/// Customers standing inside the toilet block right now.
+pub fn customers_in_toilets(app: &mut App) -> usize {
+    let ((x0, z0), (x1, z1)) = TOILETS;
+    let (a, b) = (at(app, x0, z0), at(app, x1, z1));
+    let world = app.world_mut();
+    let mut peons = world.query::<(&Peon, &PeonMotion)>();
+    peons
+        .iter(world)
+        .filter(|(peon, motion)| {
+            let (x, z) = (motion.pos.x.floor() as i32, motion.pos.z.floor() as i32);
+            peon.role.is_customer() && (a.x..=b.x).contains(&x) && (a.z..=b.z).contains(&z)
+        })
+        .count()
+}
+
+/// Whether the port is open.
+pub fn is_open(app: &App) -> bool {
+    app.world().resource::<PortSettings>().open
+}
+
 pub fn nests(app: &mut App) -> usize {
     let world = app.world_mut();
     world.query::<&Nest>().iter(world).count()
@@ -333,16 +370,31 @@ pub fn hire(app: &mut App, role: StaffRole) {
     );
 }
 
-/// Bulldozes the north wall of the lean-to in front of the walled-up
-/// cabinet, opening it to the ground behind the shed.
-pub fn free_cabinet(app: &mut App) {
-    let a = at(app, WALLED_DRINKS.0 + 1, WALLED_DRINKS.1);
+/// Bulldozes both heaps of rubble lying across the toilet block's hole.
+pub fn clear_rubble(app: &mut App) {
+    for (x, z) in RUBBLE {
+        let tile = at(app, x, z);
+        command(app, BuildCommand::RemoveObject { tile });
+    }
+}
+
+/// Walls up the toilet block's east side, the line x = 2, as a player
+/// drags the wall tool along it.
+pub fn patch_wall(app: &mut App) {
+    let data = app.world().resource::<GameData>().clone();
+    let a = at(app, 2, TOILETS.0.1);
     command(
         app,
-        BuildCommand::RemoveWalls {
-            run: WallRun::between(Vertex::new(a.x, a.z, 0), Vertex::new(a.x + 1, a.z, 0)),
+        BuildCommand::PlaceWalls {
+            run: WallRun::between(Vertex::new(a.x, a.z, 0), Vertex::new(a.x, a.z + 3, 0)),
+            wall: data.wall_id("corrugated").expect("corrugated walls"),
         },
     );
+}
+
+/// Turns the sign on the door.
+pub fn set_open(app: &mut App, open: bool) {
+    command(app, EconomyCommand::SetOpen { open });
 }
 
 pub fn place(app: &mut App, def: &str, (x, z): (i32, i32), turns: u8) {

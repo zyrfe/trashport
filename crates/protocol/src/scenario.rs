@@ -106,6 +106,19 @@ pub enum ScenarioBuild {
         #[serde(default)]
         level: Level,
     },
+    /// Designates every tile from `from` to `to`, both corners included,
+    /// as a room of type `room` (an id in `rooms.ron`), through the same
+    /// rules as `RoomCommand::Designate`. Every tile needs floor. Named
+    /// `name`, or from the type's names when left out.
+    Room {
+        room: String,
+        from: Offset,
+        to: Offset,
+        #[serde(default)]
+        level: Level,
+        #[serde(default)]
+        name: Option<String>,
+    },
 }
 
 /// The state a scenario leaves things in. Objects are named by any tile
@@ -191,6 +204,9 @@ pub enum StartCondition {
     ResearchPoints(f32),
     /// The landing fee.
     LandingFee(Money),
+    /// The sign on the door: `Open(false)` starts the port closed, so no
+    /// ship comes until the player turns it.
+    Open(bool),
 }
 
 fn one() -> u8 {
@@ -211,6 +227,7 @@ impl StartCondition {
             StartCondition::Staff { .. } => "Staff",
             StartCondition::ResearchPoints(_) => "ResearchPoints",
             StartCondition::LandingFee(_) => "LandingFee",
+            StartCondition::Open(_) => "Open",
         }
     }
 }

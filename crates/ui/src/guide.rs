@@ -49,6 +49,8 @@ pub enum HudTarget {
     Rooms,
     Port,
     Overlay,
+    /// The open/closed sign.
+    Sign,
 }
 
 /// A build tool a step points at, with the entry to pick in it, if any.

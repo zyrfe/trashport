@@ -33,6 +33,7 @@ fn data() -> GameData {
         kind: default(),
         stocks,
         tags: Vec::new(),
+        buildable: true,
     };
     let stock = |good: &str, capacity: u32| StockDef {
         good: good.into(),

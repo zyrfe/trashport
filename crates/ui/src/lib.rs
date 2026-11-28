@@ -1,5 +1,7 @@
 //! The HUD, build toolbar and panels, in Bevy's own UI.
 //!
+//! - Top middle: the open/closed [`sign`], hanging from a nail; clicking
+//!   it turns it over, and no new ship lands while it says closed.
 //! - Top left: speed controls, day and time, and the port's class with
 //!   progress toward the next ([`hud`]), which opens the [`port`] panel.
 //! - Top right: cleanliness, open jobs, known pests, today's profit and the
@@ -46,6 +48,7 @@ pub mod port;
 pub mod research;
 pub mod room_panel;
 pub mod rooms_list;
+pub mod sign;
 pub mod staff;
 pub mod style;
 pub mod toolbar;
@@ -96,6 +99,7 @@ impl Plugin for UiPlugin {
             .init_resource::<guide::GuideFocus>()
             .init_resource::<pointer::ResolvedPointer>()
             .init_resource::<intro::IntroState>()
+            .init_resource::<sign::SignState>()
             .init_resource::<celebrate::StepToasts>()
             .init_resource::<notices::TrafficMemory>()
             .init_resource::<menu::MenuState>()
@@ -112,6 +116,7 @@ impl Plugin for UiPlugin {
             .add_systems(Startup, (spawn_hud, pointer::spawn_pointer, menu::spawn_menu))
             .add_observer(guide::on_guide_activate)
             .add_observer(intro::on_intro_activate)
+            .add_observer(sign::on_sign_activate)
             .add_observer(hud::on_hud_activate)
             .add_observer(staff::on_staff_activate)
             .add_observer(toolbar::on_toolbar_activate)
@@ -153,6 +158,7 @@ impl Plugin for UiPlugin {
                     toolbar::update_choice_buttons.after(buildtools::BuildToolSystems),
                     hud::update_mess_readouts,
                     hud::update_traffic_chip,
+                    sign::animate_sign,
                     notices::show_cursor_label.after(buildtools::BuildToolSystems),
                     style::restyle_buttons,
                 )
@@ -194,7 +200,7 @@ impl Plugin for UiPlugin {
                         guide::update_guide_button,
                     )
                         .chain(),
-                    (intro::open_intro, intro::show_intro).chain(),
+                    (intro::open_intro, intro::pause_for_intro, intro::show_intro).chain(),
                     (
                         menu::hear_feedback,
                         menu::follow_connection,
@@ -242,6 +248,7 @@ fn spawn_hud(mut commands: Commands) {
     commands.spawn(port::port_panel());
     commands.spawn(notices::overlay_legend());
     commands.spawn(notices::cursor_label());
+    commands.spawn(sign::open_sign());
     commands.spawn(intro::intro_card());
 }
 

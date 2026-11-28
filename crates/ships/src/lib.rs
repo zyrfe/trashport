@@ -6,8 +6,10 @@
 //!
 //! # A visit
 //!
-//! 1. **Arrival.** While at least one landing pad exists, a ship wants to
-//!    land every [`arrival_interval`] ticks: random around
+//! 1. **Arrival.** While at least one landing pad exists and the sign says
+//!    open (`PortSettings::open`), a ship wants to land every
+//!    [`arrival_interval`] ticks (the first [`tuning::FIRST_ARRIVAL_TICKS`]
+//!    after a pad appears or the port opens): random around
 //!    [`tuning::BASE_ARRIVAL_TICKS`], stretched by the [`landing_fee_factor`]
 //!    and divided by the port's `protocol::profile::PortProfile::traffic_multiplier`
 //!    (class, appeal, reputation and research, worked out by the profile
@@ -667,9 +669,10 @@ fn schedule_arrivals(
     let rng = &mut rng.0;
     let modifiers = rates.modifiers.as_deref();
     let rates = rates.get();
-    if pads.is_empty() {
-        // Nowhere to land at all: nobody comes, and a circling ship leaves
-        // without counting against the port.
+    if pads.is_empty() || !settings.open {
+        // Nowhere to land at all, or the sign says closed: nobody comes,
+        // and a circling ship leaves without counting against the port.
+        // Opening up again starts the first-arrival countdown afresh.
         if traffic.next_arrival.is_some() || traffic.circling > 0 {
             traffic.next_arrival = None;
             traffic.circling = 0;

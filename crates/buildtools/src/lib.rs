@@ -237,7 +237,11 @@ fn default_selections(data: Res<GameData>, mut active: ResMut<ActiveTool>) {
         active.wall = WallId(1);
     }
     if active.object.is_none() {
-        active.object = data.objects.first().map(|def| def.id.clone());
+        active.object = data
+            .objects
+            .iter()
+            .find(|def| def.buildable)
+            .map(|def| def.id.clone());
     }
 }
 

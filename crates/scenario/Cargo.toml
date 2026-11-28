@@ -13,6 +13,7 @@ net.workspace = true
 clock.workspace = true
 grid.workspace = true
 build.workspace = true
+rooms.workspace = true
 fields.workspace = true
 wear.workspace = true
 pests.workspace = true
