@@ -144,8 +144,9 @@ struct Args {
     /// Pin the cursor to this tile, `x,z`, to capture the placement ghost.
     #[arg(long, value_name = "X,Z", value_parser = devtools::parse_focus)]
     cursor: Option<Vec2>,
-    /// Render into an image and screenshot that, for captures while the
-    /// screen is locked or the window is covered.
+    /// Render into an image and screenshot that, with the window hidden and
+    /// unfocused, for captures that do not steal focus and work while the
+    /// screen is locked.
     #[arg(long)]
     offscreen: bool,
     /// Host only: build a small promenade of furnished, staffed bays along a
@@ -253,6 +254,7 @@ fn parse_window(value: &str) -> Result<(u32, u32), String> {
 
 fn main() -> AppExit {
     let args = Args::parse_from(without_cocoa_defaults(std::env::args_os()));
+    stay_out_of_app_nap();
     let screenshot_at = match args.screenshot_at.as_deref().map(devtools::parse_times) {
         Some(Ok(times)) => times,
         Some(Err(err)) => {
@@ -281,6 +283,13 @@ fn main() -> AppExit {
                         Some((w, h)) => WindowResolution::new(w, h),
                         None => WindowResolution::new(1600, 900),
                     },
+                    // `--offscreen` renders into an image, so its window is
+                    // never shown and never takes focus: dev captures and
+                    // test runs do not jump in front of whatever you are
+                    // doing. Unfocused also keeps macOS from activating the
+                    // app at launch.
+                    visible: !args.offscreen,
+                    focused: !args.offscreen,
                     ..default()
                 }),
                 ..default()
@@ -497,7 +506,7 @@ fn main() -> AppExit {
     } else if args.menu == Some(client::ui::menu::Screen::Pause) {
         app.insert_resource(PauseAtStart);
     }
-    if args.window.is_none() {
+    if args.window.is_none() && !args.offscreen {
         app.add_systems(Startup, maximize);
     }
 
@@ -516,9 +525,27 @@ fn maximize(mut window: Single<&mut Window, With<PrimaryWindow>>) {
     window.set_maximized(true);
 }
 
+/// Tells macOS the game is busy for as long as it runs, so App Nap does not
+/// slow it to a crawl while its window is hidden or covered. The game is
+/// also the server: a host who tabs away is still running the port for
+/// everyone in it, and an `--offscreen` capture has no visible window at
+/// all. The machine may still go to sleep when left idle.
+#[cfg(target_os = "macos")]
+fn stay_out_of_app_nap() {
+    use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
+    let activity = NSProcessInfo::processInfo().beginActivityWithOptions_reason(
+        NSActivityOptions::UserInitiatedAllowingIdleSystemSleep,
+        &NSString::from_str("Running the port"),
+    );
+    // Held until the process ends.
+    std::mem::forget(activity);
+}
+
+#[cfg(not(target_os = "macos"))]
+fn stay_out_of_app_nap() {}
+
 /// The command line without Cocoa's own `-NSKey value` pairs, which AppKit
-/// reads as user defaults (`-NSAppSleepDisabled YES` keeps a hidden window's
-/// game from being napped), so the argument parser does not refuse them.
+/// reads as user defaults, so the argument parser does not refuse them.
 fn without_cocoa_defaults(
     args: impl IntoIterator<Item = std::ffi::OsString>,
 ) -> Vec<std::ffi::OsString> {

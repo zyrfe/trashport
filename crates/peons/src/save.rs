@@ -7,7 +7,8 @@
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
-use ::save::{SaveEntities, Section, get, put, rng_from, rng_state};
+use ::save::content::counted;
+use ::save::{SaveEntities, SavedContent, Section, get, put, rng_from, rng_state};
 use bevy::prelude::*;
 use bevy_replicon::prelude::Replicated;
 use protocol::peons::{Occupying, Peon, PeonMotion, PeonStatus, StaffMember, StaffRoster};
@@ -211,5 +212,25 @@ impl Section for PeonsSection {
             ::save::replace(world, roster)?;
         }
         Ok(())
+    }
+    /// Anyone of a species no longer in `species.ron` is gone, staff
+    /// included. What they held (a place in a line, a seat, a job) is let
+    /// go by the ordinary systems, as for anyone who leaves.
+    fn reconcile(world: &mut World, _: &SavedContent) -> Vec<String> {
+        let unknown = ::save::naming_unknown::<Peon>(
+            world,
+            |peon| &peon.species,
+            |data, id| data.species(id).is_some(),
+        );
+        if unknown.is_empty() {
+            return Vec::new();
+        }
+        for (entity, _) in &unknown {
+            world.despawn(*entity);
+        }
+        vec![format!(
+            "removed people of species no longer in species.ron: {}",
+            counted(unknown.iter().map(|(_, id)| id))
+        )]
     }
 }

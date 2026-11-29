@@ -15,5 +15,15 @@ devtools.workspace = true
 bevy = { workspace = true, features = ["3d", "ui", "jpeg"] }
 clap.workspace = true
 
+# macOS only: tells the system the game is busy, so a hidden or covered
+# window (a host tabbed away, an offscreen capture) is not put in App Nap.
+# Already in the build through winit and wgpu; this only names it.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "NSProcessInfo",
+    "NSString",
+] }
+
 [build-dependencies]
 assetpipe.workspace = true

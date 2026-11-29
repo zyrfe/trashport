@@ -1,6 +1,7 @@
 //! The save crate with a small app: sections round-trip with entities,
-//! unknown sections are skipped, missing ones start new, newer ones and
-//! changed data are refused with reasons, and an older section migrates.
+//! unknown sections are skipped, missing ones start new, newer ones are
+//! refused with a reason, an older section migrates, and a save made with
+//! data that has since changed loads without what is gone.
 
 use protocol::defs::{FloorDef, GameData};
 use serde::{Deserialize, Serialize};
@@ -76,6 +77,27 @@ impl Section for ThingsV2 {
             }
             _ => Err(format!("no migration from version {version}")),
         }
+    }
+
+    /// For the test, a thing is named after a floor: one whose floor is
+    /// gone goes too.
+    fn reconcile(world: &mut World, saved: &SavedContent) -> Vec<String> {
+        let gone = saved.gone(content::FLOORS);
+        let dropped: Vec<(Entity, String)> = entities_with::<Thing>(world)
+            .into_iter()
+            .filter_map(|e| Some((e, get::<Thing>(world, e)?.name)))
+            .filter(|(_, name)| gone.contains(&name.as_str()))
+            .collect();
+        for (entity, _) in &dropped {
+            world.despawn(*entity);
+        }
+        if dropped.is_empty() {
+            return Vec::new();
+        }
+        vec![format!(
+            "removed things: {}",
+            content::counted(dropped.iter().map(|(_, name)| name))
+        )]
     }
 }
 
@@ -234,7 +256,7 @@ fn an_older_section_migrates() {
 }
 
 #[test]
-fn newer_sections_and_changed_data_are_refused() {
+fn newer_sections_are_refused_and_changed_data_is_not() {
     let mut saving = app();
     populate(saving.world_mut());
     let file = read_file(&save_bytes(saving.world_mut()).unwrap()).unwrap();
@@ -252,7 +274,8 @@ fn newer_sections_and_changed_data_are_refused() {
     );
     assert!(err.to_string().contains("newer version"), "{err}");
 
-    // Saved against floors `concrete, tile`; the game now has `concrete, carpet`.
+    // Saved against floors `concrete, a`; the game now has `concrete,
+    // carpet`. The save loads, says so, and the thing named `a` is gone.
     let floor = |id: &str| FloorDef {
         id: id.into(),
         name: id.into(),
@@ -261,7 +284,7 @@ fn newer_sections_and_changed_data_are_refused() {
     };
     let mut changed = file.clone();
     changed.header.content = content::ContentIds::of(&GameData {
-        floors: vec![floor("concrete"), floor("tile")],
+        floors: vec![floor("concrete"), floor("a")],
         ..Default::default()
     });
     let mut loading = app();
@@ -269,11 +292,20 @@ fn newer_sections_and_changed_data_are_refused() {
         floors: vec![floor("concrete"), floor("carpet")],
         ..Default::default()
     });
-    let err = restore(loading.world_mut(), &changed).unwrap_err();
+    let report = restore(loading.world_mut(), &changed).unwrap();
     assert_eq!(
-        err.to_string(),
-        "the save was made with different game data: floors number 2 was `tile` and is now `carpet`"
+        report.data_changed,
+        vec!["floors no longer in the data: a".to_owned()]
     );
+    assert_eq!(report.dropped, vec!["removed things: `a`".to_owned()]);
+    let left = things(loading.world_mut());
+    assert!(left.iter().all(|(name, _)| name != "a"), "{left:?}");
+    assert!(!left.is_empty(), "the rest is still there");
+
+    // With the data it was saved against, nothing is dropped.
+    let report = restore(app().world_mut(), &file).unwrap();
+    assert_eq!(report.data_changed, Vec::<String>::new());
+    assert_eq!(report.dropped, Vec::<String>::new());
 
     // A section that will not read names itself.
     let mut broken = file.clone();

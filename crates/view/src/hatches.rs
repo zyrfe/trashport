@@ -127,6 +127,9 @@ pub(super) fn move_hatches(
         if open == hatch.open {
             continue;
         }
+        if hatch.open == 0.0 {
+            debug!("hatch on {:?} opens", hatch.edge);
+        }
         hatch.open = open;
         for (index, &entity) in hatch.panels.iter().enumerate() {
             if let Ok(mut panel) = panels.get_mut(entity) {

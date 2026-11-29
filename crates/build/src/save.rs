@@ -6,7 +6,8 @@
 //! this one then overwrite those defaults with what was saved. The object
 //! index follows from the component.
 
-use ::save::{SaveEntities, Section};
+use ::save::content::counted;
+use ::save::{SaveEntities, SavedContent, Section};
 use bevy::prelude::*;
 use bevy_replicon::prelude::Replicated;
 use protocol::build::PlacedObject;
@@ -53,5 +54,24 @@ impl Section for BuildSection {
         }
         world.flush();
         Ok(())
+    }
+    /// Objects of a kind no longer in `objects.ron` go, as if bulldozed:
+    /// what the other crates hang on them goes with them.
+    fn reconcile(world: &mut World, _: &SavedContent) -> Vec<String> {
+        let unknown = ::save::naming_unknown::<PlacedObject>(
+            world,
+            |object| &object.def,
+            |data, id| data.object(id).is_some(),
+        );
+        if unknown.is_empty() {
+            return Vec::new();
+        }
+        for (entity, _) in &unknown {
+            world.despawn(*entity);
+        }
+        vec![format!(
+            "removed objects of kinds no longer in objects.ron: {}",
+            counted(unknown.iter().map(|(_, id)| id))
+        )]
     }
 }

@@ -67,7 +67,7 @@
     (
         id: "inherited_station",
         name: "The Inheritance",
-        intro: "Great-Aunt Vexa has left you her gas station, a dented pump and several debts she describes as emotional. The tank is dry, the drinks are priced for royalty, the food cabinet is singing to itself, and last week's dust storm knocked the side off the toilet block. The sign on the door says CLOSED, so nobody lands while you sort it out. The guide on the left has the list; flip the sign when you're ready for customers.",
+        intro: "Great-Aunt Vexa has left you her gas station, a dented pump and several debts she describes as emotional. Fix it up before anyone lands: the tank is dry, the drinks are priced for royalty, the food cabinet is singing to itself, and last week's dust storm knocked the side off the toilet block. The sign says CLOSED until you flip it, so take your time; the guide on the left has the list.",
         // A pad with its pump and tank east of the start focus; west of
         // the pad, where crews come down the ramp, a concrete apron with a
         // bench and a bin, and a corrugated shed open to the east with a

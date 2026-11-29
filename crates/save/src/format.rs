@@ -123,8 +123,6 @@ pub enum SaveError {
     NewerFormat { found: u32, supported: u32 },
     /// The file is damaged: cut short, or its contents do not check out.
     Corrupt(String),
-    /// Made against different game data, and it would be misread.
-    Content(Vec<String>),
     /// A section made by a newer version of its crate.
     NewerSection {
         name: String,
@@ -147,11 +145,6 @@ impl fmt::Display for SaveError {
                 "made by a newer version of the game (file format {found}; this game reads up to {supported})"
             ),
             SaveError::Corrupt(why) => write!(f, "the save is damaged: {why}"),
-            SaveError::Content(problems) => write!(
-                f,
-                "the save was made with different game data: {}",
-                problems.join("; ")
-            ),
             SaveError::NewerSection {
                 name,
                 found,

@@ -9,10 +9,12 @@
 
 use std::collections::BTreeSet;
 
-use ::save::{SaveEntities, Section};
+use ::save::content::counted;
+use ::save::{SaveEntities, SavedContent, Section};
 use bevy::prelude::*;
 use bevy_replicon::prelude::Replicated;
 use protocol::coords::{Level, TilePos, TileRect};
+use protocol::defs::GameData;
 use protocol::players::PlayerId;
 use protocol::rooms::{RoomEntrances, RoomId, RoomStats, RoomStatus};
 use serde::{Deserialize, Serialize};
@@ -122,5 +124,29 @@ impl Section for RoomsSection {
         rooms.recomputes = self.recomputes;
         world.flush();
         Ok(())
+    }
+    /// Rooms of a type no longer in `rooms.ron` are deleted, as a player
+    /// deletes one: the floor, walls and objects stay.
+    fn reconcile(world: &mut World, _: &SavedContent) -> Vec<String> {
+        let Some(data) = world.get_resource::<GameData>() else {
+            return Vec::new();
+        };
+        let unknown: Vec<(RoomId, String)> = world
+            .resource::<Rooms>()
+            .records
+            .values()
+            .filter(|record| data.room_type(&record.kind).is_none())
+            .map(|record| (record.id, record.kind.clone()))
+            .collect();
+        if unknown.is_empty() {
+            return Vec::new();
+        }
+        for (id, _) in &unknown {
+            crate::commands::delete_room(world, *id);
+        }
+        vec![format!(
+            "removed rooms of types no longer in rooms.ron: {}",
+            counted(unknown.iter().map(|(_, kind)| kind))
+        )]
     }
 }

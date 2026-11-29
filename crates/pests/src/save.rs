@@ -3,10 +3,12 @@
 //! and the random source. A nest nobody has found is hidden from clients
 //! again as it is restored.
 
-use ::save::{SaveEntities, Section, get, put, replace, rng_from, rng_state};
+use ::save::content::counted;
+use ::save::{SaveEntities, SavedContent, Section, get, put, replace, rng_from, rng_state};
 use bevy::prelude::*;
 use bevy_replicon::prelude::Replicated;
 use protocol::coords::TilePos;
+use protocol::defs::GameData;
 use protocol::pests::{Nest, PestReport};
 use serde::{Deserialize, Serialize};
 
@@ -77,5 +79,31 @@ impl Section for PestsSection {
         }
         world.insert_resource(PestRng(rng_from(self.rng)));
         Ok(())
+    }
+    /// Nests of a pest no longer in `pests.ron` are gone, with their
+    /// breeding clocks.
+    fn reconcile(world: &mut World, _: &SavedContent) -> Vec<String> {
+        let unknown =
+            ::save::naming_unknown::<Nest>(world, |nest| &nest.pest, |data, id| {
+                data.pest(id).is_some()
+            });
+        for (entity, _) in &unknown {
+            world.despawn(*entity);
+        }
+        if let Some(data) = world.get_resource::<GameData>() {
+            let known: std::collections::HashSet<String> =
+                data.pests.iter().map(|pest| pest.id.clone()).collect();
+            world
+                .resource_mut::<Breeding>()
+                .hours
+                .retain(|(pest, _), _| known.contains(pest));
+        }
+        if unknown.is_empty() {
+            return Vec::new();
+        }
+        vec![format!(
+            "removed nests of pests no longer in pests.ron: {}",
+            counted(unknown.iter().map(|(_, id)| id))
+        )]
     }
 }

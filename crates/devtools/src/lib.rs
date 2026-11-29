@@ -51,9 +51,8 @@
 //!   peons are doing; `--demo-crowd <n>` adds `n` puppet passengers;
 //!   `--celebrate <t>` shows the next class's moment locally (a stand-in);
 //!   `--designate kind@x0,z0,x1,z1` sends one designation once connected.
-//!   On macOS, pass `-NSAppSleepDisabled YES` for long runs with the window
-//!   hidden, or App Nap freezes the game (and its server) after about
-//!   half a minute.
+//!   The game tells macOS it is busy, so App Nap does not freeze it (and
+//!   its server) while the window is hidden.
 //! - `--guide-step <id>` puts that step of the guide in focus, whatever its
 //!   state, so its pointer can be captured; `--intro` holds the scenario's
 //!   introduction open (also for the demos, which otherwise skip it and the
@@ -66,7 +65,8 @@
 //!   guide steps for screenshots of their toasts: `tank` (auto-restock on
 //!   and restock now for every fuel slot), `drinks` (every drink at its
 //!   fair price), `janitor` and `technician` (hire one), `rubble`
-//!   (bulldoze every heap) and `open` (turn the sign). `--guide-skip <id>`
+//!   (bulldoze every heap), `wall` (wall up every side a room's checklist
+//!   says needs one) and `open` (turn the sign). `--guide-skip <id>`
 //!   skips one step the same way the card's Skip button does.
 
 pub mod demo;
@@ -1052,6 +1052,7 @@ fn send_guide_fixes(
     data: Res<GameData>,
     stocks: Query<(&PlacedObject, &Stock)>,
     placed: Query<&PlacedObject>,
+    rooms: Query<(&protocol::rooms::RoomShape, &protocol::rooms::RoomStatus)>,
     mut economy: MessageWriter<protocol::economy::EconomyCommand>,
     mut staff: MessageWriter<protocol::peons::StaffCommand>,
     mut build: MessageWriter<protocol::build::BuildCommand>,
@@ -1122,6 +1123,38 @@ fn send_guide_fixes(
             }
             "open" => {
                 economy.write(EconomyCommand::SetOpen { open: true });
+            }
+            "wall" => {
+                use protocol::coords::{Vertex, WallRun};
+                use protocol::rooms::{RoomProblem, Side};
+                let Some(wall) = data.walls.iter().position(|w| !w.passable) else {
+                    continue;
+                };
+                let wall = protocol::build::WallId(wall as u8 + 1);
+                for (shape, status) in &rooms {
+                    for problem in &status.problems {
+                        let (RoomProblem::NeedsWall { side, .. }
+                        | RoomProblem::EntranceTooWide { side, .. }) = problem
+                        else {
+                            continue;
+                        };
+                        let b = shape.bounds;
+                        let (x0, z0, x1, z1) = (b.min_x, b.min_z, b.max_x + 1, b.max_z + 1);
+                        let (a, z) = match side {
+                            Side::North => ((x0, z0), (x1, z0)),
+                            Side::South => ((x0, z1), (x1, z1)),
+                            Side::West => ((x0, z0), (x0, z1)),
+                            Side::East => ((x1, z0), (x1, z1)),
+                        };
+                        build.write(protocol::build::BuildCommand::PlaceWalls {
+                            run: WallRun::between(
+                                Vertex::new(a.0, a.1, b.level),
+                                Vertex::new(z.0, z.1, b.level),
+                            ),
+                            wall,
+                        });
+                    }
+                }
             }
             other => warn!("guide-fix: nothing known as `{other}`"),
         }

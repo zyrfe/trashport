@@ -3,9 +3,13 @@
 //! books, who has been counted as a customer today, and room wages not yet
 //! booked.
 
-use ::save::{SaveEntities, Section, get, put, replace};
+use ::save::content::counted;
+use ::save::{SaveEntities, SavedContent, Section, get, put, replace};
 use bevy::prelude::*;
+use protocol::build::PlacedObject;
+use protocol::defs::GameData;
 use protocol::economy::{Ledger, PortSettings, RoomLedger, Stock, Wallet};
+use protocol::research::Modifiers;
 use protocol::rooms::RoomId;
 use protocol::save::Ent;
 use serde::{Deserialize, Serialize};
@@ -101,5 +105,54 @@ impl Section for EconomySection {
         served.seen = self.served.into_iter().map(|(r, e)| (r, e.0)).collect();
         world.resource_mut::<WagesOwed>().0 = self.wages_owed.into_iter().collect();
         Ok(())
+    }
+    /// Stock of a good no longer in `goods.ron` is thrown out. A shelf that
+    /// lost a good is then set out again the way its object's definition
+    /// lists them, so a good that took the old one's place gets its slot,
+    /// empty; what is left on the other slots stays as it was.
+    fn reconcile(world: &mut World, _: &SavedContent) -> Vec<String> {
+        if !world.contains_resource::<GameData>() {
+            return Vec::new();
+        }
+        let mut thrown_out = Vec::new();
+        let modifiers = world.get_resource::<Modifiers>().cloned();
+        world.resource_scope(|world, data: Mut<GameData>| {
+            for entity in ::save::entities_with::<Stock>(world) {
+                let Some(mut stock) = get::<Stock>(world, entity) else {
+                    continue;
+                };
+                let before = stock.slots.len();
+                stock.slots.retain(|slot| {
+                    let known = data.good(&slot.good).is_some();
+                    if !known {
+                        thrown_out.push(slot.good.clone());
+                    }
+                    known
+                });
+                if stock.slots.len() == before {
+                    continue;
+                }
+                let fresh = world
+                    .get::<PlacedObject>(entity)
+                    .and_then(|object| data.object(&object.def))
+                    .and_then(|def| crate::new_stock(def, &data, modifiers.as_ref()));
+                let set_out = fresh.map(|mut fresh| {
+                    for slot in &mut fresh.slots {
+                        if let Some(kept) = stock.slot(&slot.good) {
+                            *slot = kept.clone();
+                        }
+                    }
+                    fresh
+                });
+                put(world, entity, set_out);
+            }
+        });
+        if thrown_out.is_empty() {
+            return Vec::new();
+        }
+        vec![format!(
+            "threw out stock of goods no longer in goods.ron: {}",
+            counted(thrown_out)
+        )]
     }
 }

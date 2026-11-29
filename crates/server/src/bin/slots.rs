@@ -189,6 +189,12 @@ fn run(root: &SavesRoot, command: Command) -> Result<(), String> {
                 loaded.report.missing,
                 loaded.report.migrated
             );
+            for line in &loaded.report.data_changed {
+                println!("the game data has changed since this was saved: {line}");
+            }
+            for line in &loaded.report.dropped {
+                println!("dropped on load: {line}");
+            }
             for _ in 0..ticks {
                 ports::step(&mut app);
             }

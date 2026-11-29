@@ -2,8 +2,10 @@
 //! completed projects, funding owed), what room quality it has sent, and
 //! the published state, modifiers and unlocks the other crates read.
 
-use ::save::{SaveEntities, Section, replace};
+use ::save::content::counted;
+use ::save::{SaveEntities, SavedContent, Section, replace};
 use bevy::prelude::*;
+use protocol::defs::GameData;
 use protocol::research::{Modifiers, ObjectUnlocks, PortCapabilities, ResearchState, RoomUnlocks};
 use protocol::rooms::RoomId;
 use serde::{Deserialize, Serialize};
@@ -77,5 +79,46 @@ impl Section for ResearchSection {
             replace(world, v)?;
         }
         Ok(())
+    }
+    /// Projects no longer in `research.ron` are forgotten: the points put
+    /// into them, their place in the queue, and what they granted once
+    /// completed. Everything published is worked out again.
+    fn reconcile(world: &mut World, _: &SavedContent) -> Vec<String> {
+        let Some(data) = world.get_resource::<GameData>() else {
+            return Vec::new();
+        };
+        let known: std::collections::HashSet<String> = data
+            .research
+            .projects
+            .iter()
+            .map(|project| project.id.clone())
+            .collect();
+        let lab = world.resource::<Lab>();
+        let mut forgotten: std::collections::BTreeSet<String> = lab
+            .progress
+            .keys()
+            .chain(&lab.active)
+            .chain(&lab.queue)
+            .chain(&lab.completed)
+            .chain(&lab.announce)
+            .filter(|id| !known.contains(*id))
+            .cloned()
+            .collect();
+        if forgotten.is_empty() {
+            return Vec::new();
+        }
+        let mut lab = world.resource_mut::<Lab>();
+        lab.progress.retain(|id, _| known.contains(id));
+        lab.queue.retain(|id| known.contains(id));
+        lab.completed.retain(|id| known.contains(id));
+        lab.announce.retain(|id| known.contains(id));
+        if lab.active.as_ref().is_some_and(|id| !known.contains(id)) {
+            lab.active = None;
+        }
+        lab.dirty = true;
+        vec![format!(
+            "forgot research projects no longer in research.ron: {}",
+            counted(std::mem::take(&mut forgotten))
+        )]
     }
 }

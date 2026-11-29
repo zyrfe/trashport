@@ -15,7 +15,8 @@
 //!   objects store an owner slot. Session entities are not saved.
 //! - **grid**: `Site` (map id) and every chunk of `Grid` (floor and wall
 //!   bytes). `FloorId` and `WallId` are positions in `floors.ron` and
-//!   `walls.ron`, which only grow, so the bytes stay valid.
+//!   `walls.ron`; when those are reordered or lose an entry, the bytes
+//!   follow their ids on load (`Section::reconcile`).
 //! - **build**: every `PlacedObject` entity, with the components other crates
 //!   hang on it (below).
 //! - **rooms**: `Rooms::next_id`, each record's id, kind, name, owner, tiles
@@ -86,7 +87,8 @@
 //! than entity bits, in per-crate sections under one versioned header, and
 //! rebuild every index, map and summary by running the ordinary systems.
 
-use ::save::{SaveEntities, Section};
+use ::save::content::{FLOORS, WALLS, counted};
+use ::save::{SaveEntities, SavedContent, Section};
 use bevy::prelude::*;
 use protocol::coords::ChunkKey;
 use protocol::site::Site;
@@ -167,5 +169,75 @@ impl Section for GridSection {
             grid.pending.entry(saved.key).or_default();
         }
         Ok(())
+    }
+    /// Floors and walls are stored by position in their files. When those
+    /// have been reordered, every byte follows its id to where it is now. A
+    /// floor that is gone becomes the first floor in the data, since bare
+    /// ground would strand whatever stands on it; a wall that is gone is
+    /// taken down.
+    fn reconcile(world: &mut World, saved: &SavedContent) -> Vec<String> {
+        let floors = saved.moved_bytes(FLOORS);
+        let walls = saved.moved_bytes(WALLS);
+        if floors.is_none() && walls.is_none() {
+            return Vec::new();
+        }
+        let first_floor = u8::from(!saved.now(FLOORS).is_empty());
+        let mut lost_floors = Vec::new();
+        let mut lost_walls = Vec::new();
+        let name = |ids: &[String], byte: u8| {
+            ids.get(byte as usize - 1)
+                .cloned()
+                .unwrap_or_else(|| format!("number {byte}"))
+        };
+        let mut grid = world.resource_mut::<Grid>();
+        let keys: Vec<ChunkKey> = grid.chunks.keys().copied().collect();
+        for key in keys {
+            let Some(chunk) = grid.chunks.get_mut(&key) else {
+                continue;
+            };
+            let mut changed = false;
+            for (index, layer) in chunk.layers.iter_mut().enumerate() {
+                let floor = index == Layer::Floor as usize;
+                let Some(table) = (if floor { &floors } else { &walls }) else {
+                    continue;
+                };
+                for byte in layer.iter_mut().filter(|byte| **byte != 0) {
+                    let now = match table[*byte as usize] {
+                        Some(now) => now,
+                        None if floor => {
+                            lost_floors.push(name(saved.saved(FLOORS), *byte));
+                            first_floor
+                        }
+                        None => {
+                            lost_walls.push(name(saved.saved(WALLS), *byte));
+                            0
+                        }
+                    };
+                    changed |= now != *byte;
+                    *byte = now;
+                }
+            }
+            if changed {
+                grid.pending.entry(key).or_default();
+            }
+        }
+        let mut lines = Vec::new();
+        if !lost_floors.is_empty() {
+            let becomes = saved
+                .now(FLOORS)
+                .first()
+                .map_or("bare ground".to_owned(), |id| format!("`{id}`"));
+            lines.push(format!(
+                "floor tiles of kinds no longer in floors.ron are now {becomes}: {}",
+                counted(lost_floors)
+            ));
+        }
+        if !lost_walls.is_empty() {
+            lines.push(format!(
+                "walls of kinds no longer in walls.ron were taken down: {}",
+                counted(lost_walls)
+            ));
+        }
+        lines
     }
 }

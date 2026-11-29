@@ -48,9 +48,11 @@ use protocol::scenario::ScenarioInfo;
 use protocol::site::Site;
 use serde::{Deserialize, Serialize};
 
+pub use content::SavedContent;
 pub use format::{SaveError, SaveFile, SaveInfo};
 pub use section::{
     RestoreReport, SaveAppExt, SaveEntities, SaveRegistry, Section, Snapshot, capture, restore,
+    saved_content,
 };
 pub use slots::{NewSlot, SaveKind, SavesRoot, SlotEntry, SlotId, SlotMeta, SlotState};
 
@@ -722,6 +724,29 @@ pub fn entities_with<C: Component>(world: &mut World) -> Vec<Entity> {
         .collect();
     entities.sort();
     entities
+}
+
+/// Every entity whose `C` names an id today's data does not have, in entity
+/// order, with that id: `id` reads the id from the component and `known`
+/// looks it up. For [`Section::reconcile`].
+pub fn naming_unknown<C: Component>(
+    world: &mut World,
+    id: impl Fn(&C) -> &str,
+    known: impl Fn(&protocol::defs::GameData, &str) -> bool,
+) -> Vec<(Entity, String)> {
+    if !world.contains_resource::<protocol::defs::GameData>() {
+        return Vec::new();
+    }
+    world.resource_scope(|world, data: Mut<protocol::defs::GameData>| {
+        let mut found: Vec<(Entity, String)> = world
+            .query::<(Entity, &C)>()
+            .iter(world)
+            .filter(|(_, component)| !known(&data, id(component)))
+            .map(|(entity, component)| (entity, id(component).to_owned()))
+            .collect();
+        found.sort();
+        found
+    })
 }
 
 /// The state of a seeded random source, to save.

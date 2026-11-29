@@ -398,3 +398,33 @@ pub(crate) fn animate_sign(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_click_shows_its_answer_until_the_server_speaks() {
+        let mut state = SignState {
+            face: false,
+            ..default()
+        };
+        assert!(!state.wanted(false));
+        // Clicked: the sign wants open before the server has heard.
+        state.pending = Some((true, 0.0));
+        assert!(state.wanted(false));
+        state.turn(true);
+        let (t, to) = state.flip.expect("it flips");
+        assert_eq!((t, to), (0.0, true));
+        assert!(state.speed.abs() > 0.0, "and swings");
+        // A second turn while flipping does not restart it.
+        state.turn(false);
+        assert_eq!(state.flip, Some((0.0, true)));
+    }
+
+    #[test]
+    fn faces_say_open_and_closed() {
+        assert_eq!(face_text(true).1, "OPEN");
+        assert_eq!(face_text(false).1, "CLOSED");
+    }
+}

@@ -3225,6 +3225,7 @@ dependencies = [
  "clap",
  "client",
  "devtools",
+ "objc2-foundation 0.3.2",
  "server",
  "sim",
 ]

@@ -99,7 +99,11 @@ fn left_alone_it_limps_along() {
         status
             .problems
             .iter()
-            .any(|p| matches!(p, RoomProblem::EntranceTooWide { side: Side::East, .. })),
+            .any(|p| matches!(
+                p,
+                RoomProblem::NeedsWall { side: Side::East, .. }
+                    | RoomProblem::EntranceTooWide { side: Side::East, .. }
+            )),
         "the east side is open: {status:?}"
     );
     // Closed: nothing lands for a game hour and more.
@@ -473,7 +477,7 @@ fn a_joined_client_sees_the_inheritance() {
     );
 
     // The client skips the fuel step: it is skipped for everyone, pays
-    // nothing, and the next step opens.
+    // nothing, and the next chapter opens.
     client
         .world_mut()
         .write_message(GuideCommand::SkipStep("fill_tank".into()));
@@ -483,7 +487,7 @@ fn a_joined_client_sees_the_inheritance() {
             .step("fill_tank")
             .is_some_and(|s| s.state == StepState::Skipped)
             && guide
-                .step("first_ship")
+                .step("hire_janitor")
                 .is_some_and(|s| s.state == StepState::Active)
     });
     let step = client

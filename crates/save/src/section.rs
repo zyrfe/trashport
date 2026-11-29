@@ -10,7 +10,7 @@ use protocol::save::EntityIds;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use crate::content::ContentIds;
+use crate::content::{ContentIds, SavedContent};
 use crate::format::{self, GAME_VERSION, Header, RawSection, SaveError, SaveFile, SaveInfo};
 
 /// One crate's saved state.
@@ -48,6 +48,18 @@ pub trait Section: Serialize + DeserializeOwned + Send + Sync + 'static {
             Self::VERSION
         ))
     }
+
+    /// Brings what was restored in line with today's data. Called once
+    /// every section has been restored, in the same order, on every load:
+    /// drop whatever names an id the data no longer has (an object of a
+    /// removed kind, stock of a removed good), the way the game removes
+    /// such a thing while it runs, and follow ids stored by position to
+    /// where `saved` says they are now. Return one line per kind of thing
+    /// dropped or changed; a save that matches today's data returns none.
+    fn reconcile(world: &mut World, saved: &SavedContent) -> Vec<String> {
+        let _ = (world, saved);
+        Vec::new()
+    }
 }
 
 /// The entities a capture saves, declared by the sections that own them.
@@ -79,6 +91,7 @@ impl<S: Section> Captured for S {
 
 type CaptureFn = fn(&mut World, &mut SaveEntities) -> Box<dyn Captured>;
 type RestoreFn = fn(&mut World, &RawSection, &mut EntityIds) -> Result<(), String>;
+type ReconcileFn = fn(&mut World, &SavedContent) -> Vec<String>;
 
 /// A registered section.
 #[derive(Clone)]
@@ -88,6 +101,7 @@ pub struct SectionEntry {
     pub type_name: &'static str,
     capture: CaptureFn,
     restore: RestoreFn,
+    reconcile: ReconcileFn,
 }
 
 /// Every registered section, in registration (plugin) order.
@@ -121,6 +135,7 @@ impl SaveRegistry {
             type_name: type_name::<S>(),
             capture: |world, entities| Box::new(S::capture(world, entities)),
             restore: restore_section::<S>,
+            reconcile: S::reconcile,
         });
     }
 }
@@ -251,17 +266,28 @@ pub struct RestoreReport {
     pub missing: Vec<String>,
     /// Sections read through a migration: (name, from version).
     pub migrated: Vec<(String, u32)>,
+    /// How the data the save depends on has changed since it was made, one
+    /// line per kind of data.
+    pub data_changed: Vec<String>,
+    /// What was dropped or changed because today's data no longer knows
+    /// it, one line per kind of thing.
+    pub dropped: Vec<String>,
 }
 
-/// Checks a save file against the app's registry and data without changing
-/// the world: newer sections and data mismatches are refused.
+/// The data `file` was made against, beside the world's.
+pub fn saved_content(world: &World, file: &SaveFile) -> SavedContent {
+    let now = world
+        .get_resource::<GameData>()
+        .map(ContentIds::of)
+        .unwrap_or_default();
+    SavedContent::new(file.header.content.clone(), now)
+}
+
+/// Checks a save file against the app's registry without changing the
+/// world: sections newer than this game knows are refused. Data that has
+/// changed since the save was made is not a reason to refuse it; see
+/// [`saved_content`] for what changed.
 pub fn check(world: &World, file: &SaveFile) -> Result<(), SaveError> {
-    if let Some(data) = world.get_resource::<GameData>() {
-        let problems = ContentIds::of(data).problems_reading(&file.header.content);
-        if !problems.is_empty() {
-            return Err(SaveError::Content(problems));
-        }
-    }
     let registry = world
         .get_resource::<SaveRegistry>()
         .cloned()
@@ -281,8 +307,9 @@ pub fn check(world: &World, file: &SaveFile) -> Result<(), SaveError> {
 }
 
 /// Restores a save file into a world whose `Startup` has run and that has
-/// not ticked: every registered section in order, then empty entities left
-/// over (ids of entities that were gone when the game was saved) despawned.
+/// not ticked: every registered section in order, then each section's
+/// [`Section::reconcile`] with today's data, then empty entities left over
+/// (ids of entities that were gone when the game was saved) despawned.
 /// A section that fails names itself; the world is then half loaded and
 /// should be dropped.
 pub fn restore(world: &mut World, file: &SaveFile) -> Result<RestoreReport, SaveError> {
@@ -327,6 +354,18 @@ pub fn restore(world: &mut World, file: &SaveFile) -> Result<RestoreReport, Save
             name: entry.name.to_owned(),
             reason,
         })?;
+        world.flush();
+    }
+    let saved = saved_content(world, file);
+    report.data_changed = saved.differences();
+    for line in &report.data_changed {
+        warn!("save: the game data has changed since this was saved: {line}");
+    }
+    for entry in &registry.sections {
+        for line in (entry.reconcile)(world, &saved) {
+            warn!("save: {line}");
+            report.dropped.push(line);
+        }
         world.flush();
     }
     for entity in entities {

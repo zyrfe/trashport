@@ -1,11 +1,13 @@
-//! The game data a save was made against, and whether today's data can
-//! still read it.
+//! The game data a save was made against, and how today's data reads it.
 //!
-//! Floors, walls and port classes are stored by position in their files, so
-//! the saved list must still be the start of today's. Everything else is
-//! stored by id, so every id the save knew must still exist; new ones are
-//! fine. A few lists (maps, scenarios, guide steps) are only noted: a save
-//! does not depend on them beyond its own map.
+//! Floors, walls and port classes are stored by position in their files;
+//! everything else is stored by id. While the data files only grow, a save
+//! reads as it was written. When an id is removed or renamed, or a
+//! positional list is reordered, the save still loads: positions are
+//! followed to where their ids are today, and whatever names an id that is
+//! gone is dropped by the section that owns it, with a warning. A few lists
+//! (maps, scenarios, guide steps) are only noted: a save does not depend on
+//! them beyond its own map.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -96,52 +98,127 @@ impl ContentIds {
         );
         Self(lists)
     }
+}
 
-    /// What in today's data (`self`) no longer matches what a save was made
-    /// against (`saved`), one line per problem. Empty when the save reads.
-    pub fn problems_reading(&self, saved: &ContentIds) -> Vec<String> {
-        let mut problems = Vec::new();
-        for (kind, list) in &saved.0 {
-            let now = self.0.get(kind).map_or(&[][..], |l| l.ids.as_slice());
+/// The kinds of data stored by position, as [`SavedContent`] names them.
+pub const FLOORS: &str = "floors";
+pub const WALLS: &str = "walls";
+pub const PORT_CLASSES: &str = "port classes";
+
+/// The data a save was made against, beside today's: what a load needs to
+/// read a save whose data has since changed. Nothing here refuses a save;
+/// each section drops what today's data no longer knows
+/// ([`crate::Section::reconcile`]) and the load says what was dropped.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SavedContent {
+    saved: ContentIds,
+    now: ContentIds,
+}
+
+impl SavedContent {
+    pub fn new(saved: ContentIds, now: ContentIds) -> Self {
+        Self { saved, now }
+    }
+
+    /// The ids of `kind` when the game was saved, in the order they had.
+    pub fn saved(&self, kind: &str) -> &[String] {
+        self.saved.0.get(kind).map_or(&[], |l| l.ids.as_slice())
+    }
+
+    /// The ids of `kind` today.
+    pub fn now(&self, kind: &str) -> &[String] {
+        self.now.0.get(kind).map_or(&[], |l| l.ids.as_slice())
+    }
+
+    /// The ids of `kind` the save knew that today's data does not.
+    pub fn gone(&self, kind: &str) -> Vec<&str> {
+        let now: HashSet<&String> = self.now(kind).iter().collect();
+        self.saved(kind)
+            .iter()
+            .filter(|id| !now.contains(id))
+            .map(String::as_str)
+            .collect()
+    }
+
+    /// For a kind stored by position: where each saved position is today,
+    /// `None` for an id that is gone. `None` when nothing moved, which is
+    /// the usual case: the lists only grew at the end.
+    pub fn moved(&self, kind: &str) -> Option<Vec<Option<usize>>> {
+        let saved = self.saved(kind);
+        let now = self.now(kind);
+        if now.len() >= saved.len() && now[..saved.len()] == *saved {
+            return None;
+        }
+        Some(
+            saved
+                .iter()
+                .map(|id| now.iter().position(|current| current == id))
+                .collect(),
+        )
+    }
+
+    /// [`Self::moved`] for ids stored as one byte (`FloorId`, `WallId`: 0
+    /// for none, otherwise one more than the position): today's byte for
+    /// each saved byte. `None` for a byte whose id is gone, or that the
+    /// save's data never had.
+    pub fn moved_bytes(&self, kind: &str) -> Option<[Option<u8>; 256]> {
+        let moved = self.moved(kind)?;
+        let mut table = [None; 256];
+        table[0] = Some(0);
+        for (saved, now) in moved.into_iter().enumerate().take(255) {
+            table[saved + 1] = now.and_then(|position| u8::try_from(position + 1).ok());
+        }
+        Some(table)
+    }
+
+    /// What changed in the data that the save depends on, one line per kind
+    /// of data. Empty when the save reads as it was written.
+    pub fn differences(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        for (kind, list) in &self.saved.0 {
+            let gone = self.gone(kind);
             match list.check {
                 Check::Note => {}
                 Check::Positions => {
-                    for (i, id) in list.ids.iter().enumerate() {
-                        match now.get(i) {
-                            Some(current) if current == id => {}
-                            Some(current) => {
-                                problems.push(format!(
-                                    "{kind} number {} was `{id}` and is now `{current}`",
-                                    i + 1
-                                ));
-                                break;
-                            }
-                            None => {
-                                problems.push(format!("{kind} number {} (`{id}`) is gone", i + 1));
-                                break;
-                            }
-                        }
+                    if self.moved(kind).is_none() {
+                        continue;
                     }
+                    lines.push(if gone.is_empty() {
+                        format!("{kind} changed order")
+                    } else {
+                        format!("{kind} no longer in the data: {}", gone.join(", "))
+                    });
                 }
                 Check::Ids => {
-                    let current: HashSet<&String> = now.iter().collect();
-                    let missing: Vec<&str> = list
-                        .ids
-                        .iter()
-                        .filter(|id| !current.contains(id))
-                        .map(String::as_str)
-                        .collect();
-                    if !missing.is_empty() {
-                        problems.push(format!(
-                            "{kind} no longer in the data: {}",
-                            missing.join(", ")
-                        ));
+                    if !gone.is_empty() {
+                        lines.push(format!("{kind} no longer in the data: {}", gone.join(", ")));
                     }
                 }
             }
         }
-        problems
+        lines
     }
+}
+
+/// `ids` counted, as "`pump` x3, `bench`": for the lines a section reports
+/// from [`crate::Section::reconcile`].
+pub fn counted<I, S>(ids: I) -> String
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    for id in ids {
+        *counts.entry(id.as_ref().to_owned()).or_default() += 1;
+    }
+    counts
+        .into_iter()
+        .map(|(id, count)| match count {
+            1 => format!("`{id}`"),
+            n => format!("`{id}` x{n}"),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 #[cfg(test)]
@@ -175,22 +252,52 @@ mod tests {
                 list(Check::Ids, &["bench", "sofa", "pump"]),
             ),
         ]));
-        assert!(grown.problems_reading(&saved).is_empty());
+        let grown = SavedContent::new(saved.clone(), grown);
+        assert!(grown.differences().is_empty());
+        assert_eq!(grown.moved(FLOORS), None);
+        assert_eq!(grown.moved_bytes(FLOORS), None);
 
         let changed = ContentIds(BTreeMap::from([
             (
                 "floors".to_owned(),
-                list(Check::Positions, &["concrete", "carpet"]),
+                list(Check::Positions, &["carpet", "concrete"]),
             ),
             ("objects".to_owned(), list(Check::Ids, &["bench"])),
         ]));
-        let problems = changed.problems_reading(&saved);
+        let changed = SavedContent::new(saved, changed);
         assert_eq!(
-            problems,
+            changed.differences(),
             vec![
-                "floors number 2 was `tile` and is now `carpet`".to_owned(),
+                "floors no longer in the data: tile".to_owned(),
                 "objects no longer in the data: pump".to_owned(),
             ]
         );
+        assert_eq!(changed.gone("objects"), vec!["pump"]);
+        assert_eq!(changed.moved(FLOORS), Some(vec![Some(1), None]));
+        let bytes = changed.moved_bytes(FLOORS).unwrap();
+        assert_eq!(bytes[0], Some(0), "no floor stays no floor");
+        assert_eq!(bytes[1], Some(2), "concrete moved to second place");
+        assert_eq!(bytes[2], None, "tile is gone");
+        assert_eq!(bytes[3], None, "the save never had a third floor");
+    }
+
+    #[test]
+    fn reordered_positions_are_a_difference_with_nothing_gone() {
+        let saved = ContentIds(BTreeMap::from([(
+            "walls".to_owned(),
+            list(Check::Positions, &["brick", "glass"]),
+        )]));
+        let now = ContentIds(BTreeMap::from([(
+            "walls".to_owned(),
+            list(Check::Positions, &["glass", "brick", "door"]),
+        )]));
+        let reading = SavedContent::new(saved, now);
+        assert_eq!(reading.differences(), vec!["walls changed order".to_owned()]);
+        assert_eq!(reading.moved(WALLS), Some(vec![Some(1), Some(0)]));
+    }
+
+    #[test]
+    fn ids_are_counted_for_the_report() {
+        assert_eq!(counted(["pump", "bench", "pump"]), "`bench`, `pump` x2");
     }
 }

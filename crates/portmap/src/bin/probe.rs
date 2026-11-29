@@ -17,7 +17,7 @@ use std::process::ExitCode;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use portmap::{Config, Lease, MapRequest, Outcome, classify, masked};
+use portmap::{AddressKind, Config, Lease, MapRequest, Outcome, classify, masked};
 
 struct Args {
     map: Option<u16>,
@@ -76,6 +76,50 @@ fn show(ip: IpAddr, full: bool) -> String {
     }
 }
 
+/// A router's own error text in one short line: its first line, without
+/// the response it came with.
+fn brief(err: &impl std::fmt::Display) -> String {
+    let text = err.to_string();
+    let line = text.lines().next().unwrap_or_default();
+    let line = line.split('<').next().unwrap_or_default().trim();
+    let line = line.trim_end_matches([':', ',', ';', '(']).trim();
+    match line.chars().count() {
+        0 => "the router's answer had no address in it".to_owned(),
+        1..=100 => line.to_owned(),
+        _ => format!("{}...", line.chars().take(100).collect::<String>()),
+    }
+}
+
+/// What looking alone says about hosting from this network: whether the
+/// router will open ports when asked, and what kind of address it has on
+/// the outside.
+fn verdict(any: bool, outside: Option<AddressKind>) -> &'static str {
+    match (any, outside) {
+        (false, _) => {
+            "Nothing here opens ports when asked: UPnP, NAT-PMP and PCP are off or missing. \
+             Hosting from this network needs a port forwarded by hand."
+        }
+        (true, Some(AddressKind::Public)) => {
+            "The router opens ports when asked and has a public address: \
+             hosting from this network should just work."
+        }
+        (true, Some(AddressKind::Private)) => {
+            "The router opens ports when asked, but its outside address is a private one: \
+             there is another router between it and the internet (double NAT). \
+             A port opened here will not be reachable from outside until that one forwards it too."
+        }
+        (true, Some(AddressKind::CarrierNat)) => {
+            "The router opens ports when asked, but the internet provider shares its public \
+             address among customers (carrier NAT). Nothing on this network can be reached \
+             from outside."
+        }
+        (true, Some(AddressKind::Unknown) | None) => {
+            "The router opens ports when asked, but did not say what its outside address is, \
+             so this cannot tell whether a port would be reachable."
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let args = match parse() {
         Ok(args) => args,
@@ -100,7 +144,7 @@ fn main() -> ExitCode {
             );
             match &found.external_ip {
                 Ok(ip) => println!("    outside address: {}", show(*ip, full)),
-                Err(err) => println!("    outside address: not given ({err})"),
+                Err(err) => println!("    outside address: not given ({})", brief(err)),
             }
         }
         Err(failure) => println!("  UPnP:             {failure}"),
@@ -115,7 +159,15 @@ fn main() -> ExitCode {
     }
 
     let Some(port) = args.map else {
-        println!("\nRun with --map <port> to try opening a port.");
+        let any = survey.upnp.is_ok() || survey.natpmp.is_ok() || survey.pcp.is_ok();
+        let outside = survey
+            .upnp
+            .as_ref()
+            .ok()
+            .and_then(|found| found.external_ip.as_ref().ok().copied())
+            .or(survey.natpmp.as_ref().ok().copied());
+        println!("\n{}", verdict(any, outside.map(classify)));
+        println!("Run with --map <port> to try opening a port.");
         return ExitCode::SUCCESS;
     };
 
