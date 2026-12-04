@@ -577,7 +577,7 @@ impl StaffRoster {
     }
 }
 
-/// A client's request to hire, fire or assign staff. The server validates it
+/// A client's request to hire, fire, assign or move staff. The server validates it
 /// and applies it or answers with [`crate::feedback::CommandRejected`].
 ///
 /// Registered as a replicon client message by the `peons` crate.
@@ -596,4 +596,17 @@ pub enum StaffCommand {
     /// Take a clerk or cook off their room. They wait by a locker, and are
     /// not assigned automatically again until given a room.
     Unassign { staff: StaffId },
+    /// Hire one staff member of `role` and set them down standing on
+    /// `tile`, paying the hire fee now: the player drops a new hire from the
+    /// cursor. Refused, with nothing charged, if the tile is off the site,
+    /// not walkable or shut off from the rest of the port, or if the wallet
+    /// cannot cover the fee. A new clerk or cook is assigned to the nearest
+    /// room that needs one, as with [`StaffCommand::Hire`].
+    HireAt { role: StaffRole, tile: TilePos },
+    /// Pick a staff member up and set them down on `tile`. They drop the job
+    /// in hand (it goes back on the board) and decide afresh from there; a
+    /// clerk or cook keeps their room and walks back to it. Refused for
+    /// staff who have been let go, and for tiles [`StaffCommand::HireAt`]
+    /// would refuse.
+    Move { staff: StaffId, tile: TilePos },
 }

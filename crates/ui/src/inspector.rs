@@ -1,8 +1,9 @@
 //! The inspector: a panel on the right for whatever the Select tool picked.
 //!
 //! - A selling object: every stock slot with stock, orders, wholesale cost,
-//!   the price with steppers (hold to repeat), profit and margin, a warning
-//!   above the fair price, auto-restock and restock-now.
+//!   the price with steppers (hold to repeat) and a slider banded cheap,
+//!   fair and pricey (see [`crate::price_slider`]), profit and margin, a
+//!   warning when pricey, auto-restock and restock-now.
 //! - A fuel pump: the fuel in every tank and the fuel price per litre.
 //! - A landing pad: who holds it, and the landing fee.
 //! - A ship: callsign, class, phase, fuel and crew, how the visit went.
@@ -55,10 +56,14 @@ impl Plugin for InspectorPlugin {
             .init_resource::<Holds>()
             .init_resource::<crate::panels::InlineConfirm>()
             .init_resource::<crate::panels::TextEntry>()
+            .init_resource::<crate::restock_slider::RestockAmounts>()
             .add_message::<StepRequest>()
+            .add_message::<crate::price_slider::PriceSet>()
             .add_message::<protocol::rooms::RoomCommand>()
             .add_message::<protocol::peons::StaffCommand>()
             .add_observer(on_inspector_activate)
+            .add_observer(crate::price_slider::on_price_slider_change)
+            .add_observer(crate::restock_slider::on_restock_slider_change)
             .add_observer(crate::room_panel::on_room_panel_activate)
             .add_systems(Startup, spawn_inspector)
             .add_systems(
@@ -68,6 +73,8 @@ impl Plugin for InspectorPlugin {
                     repeat_steppers,
                     apply_steps,
                     refresh_fields,
+                    crate::price_slider::refresh_price_sliders,
+                    crate::restock_slider::refresh_restock_sliders,
                     crate::room_panel::refresh_room_panel,
                     show_demolish_confirm,
                     expire_pending,
@@ -177,7 +184,7 @@ pub enum ShowWhen {
 }
 
 /// The box round a slot's fair price, which turns red while the price is
-/// above it.
+/// pricey.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SlotWarnBox(pub usize);
 
@@ -242,7 +249,7 @@ pub struct StepRequest {
 pub struct PendingPrices(HashMap<PendingKey, (Money, f32)>);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum PendingKey {
+pub(crate) enum PendingKey {
     Slot(Entity, usize),
     LandingFee,
 }
@@ -497,6 +504,7 @@ fn slot_block(index: usize) -> impl Bundle {
                     field(Field::SlotProfit(index), SMALL, 700, GOOD),
                 ],
             ),
+            crate::price_slider::price_slider(StepTarget::Slot(index), WIDTH - 54.0),
             (
                 Node {
                     flex_direction: FlexDirection::Column,
@@ -512,6 +520,7 @@ fn slot_block(index: usize) -> impl Bundle {
                 Pickable::IGNORE,
                 children![field(Field::SlotFair(index), 15.0, 700, MUTED)],
             ),
+            crate::restock_slider::restock_slider(index, WIDTH - 54.0),
             (
                 row(8.0),
                 Pickable::IGNORE,
@@ -711,6 +720,7 @@ fn rebuild_inspector(
                             field(Field::PumpProfit, SMALL, 700, GOOD),
                         ],
                     ),
+                    crate::price_slider::price_slider(StepTarget::Fuel, WIDTH - 54.0),
                     field(Field::PumpFair, SMALL, 600, MUTED),
                 ],
             ));
@@ -818,6 +828,7 @@ fn rebuild_inspector(
                     label_value("Wage", Field::StaffWage),
                     label_value("Fatigue", Field::StaffFatigue),
                     bar(WIDTH - 34.0, WARN, BarFill::StaffFatigue),
+                    button("Pick up", 14.0, crate::staff::PickUpButton),
                 ],
             ));
             for need in Need::ALL {
@@ -880,11 +891,12 @@ fn refresh_fields(
         Has<OutOfOrder>,
         Option<&StaffMember>,
     )>,
-    (nests, room_names, ledger, unreachable): (
+    (nests, room_names, ledger, unreachable, modifiers): (
         Query<&Nest>,
         Query<&Room>,
         Option<Res<protocol::economy::Ledger>>,
         Option<Res<view::reach::Unreachable>>,
+        Option<Res<protocol::research::Modifiers>>,
     ),
     mut fields: Query<(&Field, &FieldBase, &mut Text, &mut TextColor)>,
     (mut bars, mut warn_boxes): (
@@ -931,27 +943,14 @@ fn refresh_fields(
     } else {
         Vec::new()
     };
-    let slot_price = |index: usize| -> Option<Money> {
-        let slot = stock?.slots.get(index)?;
-        Some(
-            pending
-                .0
-                .get(&PendingKey::Slot(entity, index))
-                .map_or(slot.price, |(price, _)| *price),
-        )
-    };
+    let slot_price = |index: usize| slot_price_of(&pending, entity, stock?, index);
     let fuel_price = fuel.first().and_then(|(tank, _, index, stock)| {
-        let slot = stock.slots.get(*index)?;
-        Some(
-            pending
-                .0
-                .get(&PendingKey::Slot(*tank, *index))
-                .map_or(slot.price, |(price, _)| *price),
-        )
+        slot_price_of(&pending, *tank, stock, *index)
     });
     let fuel_good = fuel
         .first()
         .and_then(|(_, _, index, stock)| data.good(&stock.slots[*index].good));
+    let factor = crate::price_slider::tolerance(modifiers.as_deref());
 
     for (field, base, mut text, mut color) in &mut fields {
         let mut tone = None;
@@ -1073,7 +1072,7 @@ fn refresh_fields(
             Field::SlotFair(i) => match (stock.and_then(|s| s.slots.get(i)), slot_price(i)) {
                 (Some(slot), Some(price)) => match data.good(&slot.good) {
                     Some(good) => {
-                        let (line, t) = fair_line(price, good.fair_price);
+                        let (line, t) = fair_line(price, good.fair_price, factor);
                         tone = Some(t);
                         let refused = ledger
                             .as_ref()
@@ -1138,7 +1137,7 @@ fn refresh_fields(
             },
             Field::PumpFair => match (fuel_price, fuel_good) {
                 (Some(price), Some(good)) => {
-                    let (line, t) = fair_line(price, good.fair_price);
+                    let (line, t) = fair_line(price, good.fair_price, factor);
                     tone = Some(t);
                     format!("{line}  \u{00B7}  per litre, all tanks")
                 }
@@ -1420,8 +1419,12 @@ fn refresh_fields(
 
     for (warn, mut background, mut border) in &mut warn_boxes {
         let over = stock.and_then(|s| s.slots.get(warn.0)).is_some_and(|slot| {
-            slot_price(warn.0)
-                .is_some_and(|price| data.good(&slot.good).is_some_and(|g| price > g.fair_price))
+            slot_price(warn.0).is_some_and(|price| {
+                data.good(&slot.good).is_some_and(|g| {
+                    crate::price_slider::price_zone(price, g.fair_price, factor)
+                        >= crate::price_slider::PriceZone::Pricey
+                })
+            })
         });
         let (fill, rim) = if over {
             (Color::srgba(0.6, 0.12, 0.08, 0.35), Color::srgba(1.0, 0.5, 0.4, 0.7))
@@ -1530,7 +1533,7 @@ fn ratio(units: u32, capacity: u32) -> f32 {
     }
 }
 
-fn plural(unit: &str, count: u32) -> String {
+pub(crate) fn plural(unit: &str, count: u32) -> String {
     if count == 1 || unit.ends_with('s') {
         unit.to_owned()
     } else {
@@ -1559,27 +1562,56 @@ pub fn profit_line(price: Money, wholesale: Money, unit: &str) -> (String, Color
     )
 }
 
-/// How the price compares with what customers think is fair.
-pub fn fair_line(price: Money, fair: Money) -> (String, Color) {
-    if price.0 > fair.0 * 3 / 2 {
-        (
-            format!(
-                "\u{26A0} Far above the fair price of {} \u{2014} few will buy",
-                fair.amount()
-            ),
+/// How the price compares with what customers think is fair, by
+/// [`crate::price_slider::PriceZone`]. `factor` is research's price
+/// tolerance, 1.0 without research.
+pub fn fair_line(price: Money, fair: Money, factor: f64) -> (String, Color) {
+    use crate::price_slider::{PriceZone, price_zone};
+    let fair_amount = fair.amount();
+    match price_zone(price, fair, factor) {
+        PriceZone::FarAbove => (
+            format!("\u{26A0} Far above the fair price of {fair_amount} \u{2014} few will buy"),
             BAD,
-        )
-    } else if price > fair {
-        (
-            format!(
-                "\u{26A0} Above the fair price of {} \u{2014} some will refuse",
-                fair.amount()
-            ),
+        ),
+        PriceZone::Pricey => (
+            format!("\u{26A0} Above the fair price of {fair_amount} \u{2014} some will refuse"),
             WARN,
-        )
-    } else {
-        (format!("Fair price {}", fair.amount()), MUTED)
+        ),
+        PriceZone::Cheap => (
+            format!("Cheap \u{2014} fair price is {fair_amount}, customers would pay more"),
+            crate::price_slider::CHEAP,
+        ),
+        PriceZone::Fair => (format!("Fair price {fair_amount}"), MUTED),
     }
+}
+
+/// The price of a stock slot: the one last sent while the server has not
+/// answered, otherwise the replicated one.
+pub(crate) fn slot_price_of(
+    pending: &PendingPrices,
+    entity: Entity,
+    stock: &Stock,
+    index: usize,
+) -> Option<Money> {
+    let slot = stock.slots.get(index)?;
+    Some(
+        pending
+            .0
+            .get(&PendingKey::Slot(entity, index))
+            .map_or(slot.price, |(price, _)| *price),
+    )
+}
+
+/// The fuel price, as the first tank has it, and the fuel good.
+pub(crate) fn fuel_price<'a, 'd>(
+    stocks: impl Iterator<Item = (Entity, &'a PlacedObject, &'a Stock)>,
+    data: &'d GameData,
+    pending: &PendingPrices,
+) -> Option<(Money, &'d protocol::economy::GoodDef)> {
+    let tanks = fuel_slots(stocks, data);
+    let (tank, _, index, stock) = tanks.first()?;
+    let good = data.good(&stock.slots[*index].good)?;
+    Some((slot_price_of(pending, *tank, stock, *index)?, good))
 }
 
 /// Game time as `3 min` or `40 s`, at one game minute per tick span.
@@ -1608,6 +1640,13 @@ fn on_inspector_activate(
     mut confirm: ResMut<crate::panels::InlineConfirm>,
     mut economy: MessageWriter<EconomyCommand>,
     mut build: MessageWriter<BuildCommand>,
+    (data, wallet, modifiers, stocks, mut amounts): (
+        Res<GameData>,
+        Option<Res<protocol::economy::Wallet>>,
+        Option<Res<protocol::research::Modifiers>>,
+        Query<&Stock>,
+        ResMut<crate::restock_slider::RestockAmounts>,
+    ),
 ) {
     let button = activate.entity;
     let selected = selection.entity.and_then(|e| objects.get(e).ok());
@@ -1625,11 +1664,35 @@ fn on_inspector_activate(
             enabled: !current.auto_restock,
         });
     }
-    if let (Ok(RestockButton(slot)), Some((object, Some(_)))) = (restocks.get(button), selected) {
-        economy.write(EconomyCommand::RestockNow {
-            object: object.origin,
-            slot: *slot,
-        });
+    if let (Ok(RestockButton(slot)), Some((object, Some(_)))) = (restocks.get(button), selected)
+        && let Some((entity, room, chosen)) = crate::restock_slider::chosen_units(
+            *slot,
+            &selection,
+            &stocks,
+            &data,
+            wallet.as_deref(),
+            modifiers.as_deref(),
+            &amounts,
+        )
+    {
+        // The amount on the slider. With nothing affordable, ask for the
+        // lot so the server says why it cannot; with the slider dragged
+        // to nothing, there is nothing to send.
+        let units = if chosen > 0 {
+            Some(Some(chosen))
+        } else if room.max == 0 && room.room > 0 {
+            Some(None)
+        } else {
+            None
+        };
+        if let Some(units) = units {
+            economy.write(EconomyCommand::RestockNow {
+                object: object.origin,
+                slot: *slot,
+                units,
+            });
+            amounts.0.remove(&(entity, *slot));
+        }
     }
     if demolish.contains(button) {
         confirm.demolish = true;
@@ -1690,10 +1753,29 @@ fn repeat_steppers(
     }
 }
 
-/// Turns steps into economy commands, counting from the last price sent.
+/// A price change asked for by a stepper or a slider.
+#[derive(Clone, Copy)]
+enum PriceChange {
+    Step { direction: i64, steps: i64 },
+    To(Money),
+}
+
+impl PriceChange {
+    /// The new price from `current`, stepping by `step`.
+    fn apply(self, current: Money, step: Money) -> Money {
+        match self {
+            PriceChange::Step { direction, steps } => stepped(current, step, direction, steps),
+            PriceChange::To(price) => Money(price.0.max(0)),
+        }
+    }
+}
+
+/// Turns steps and slider prices into economy commands, counting from the
+/// last price sent.
 fn apply_steps(
     time: Res<Time<Real>>,
     mut requests: MessageReader<StepRequest>,
+    mut slider_prices: MessageReader<crate::price_slider::PriceSet>,
     selection: Res<Selection>,
     data: Res<GameData>,
     settings: Option<Res<PortSettings>>,
@@ -1703,8 +1785,25 @@ fn apply_steps(
     mut economy: MessageWriter<EconomyCommand>,
 ) {
     let now = time.elapsed_secs();
-    for request in requests.read() {
-        match request.target {
+    let changes: Vec<(StepTarget, PriceChange)> = requests
+        .read()
+        .map(|r| {
+            (
+                r.target,
+                PriceChange::Step {
+                    direction: r.direction,
+                    steps: r.steps,
+                },
+            )
+        })
+        .chain(
+            slider_prices
+                .read()
+                .map(|p| (p.target, PriceChange::To(p.price))),
+        )
+        .collect();
+    for (target, change) in changes {
+        match target {
             StepTarget::Slot(index) => {
                 let Some(entity) = selection.entity else {
                     continue;
@@ -1718,12 +1817,7 @@ fn apply_steps(
                 let kind = data.good(&slot.good).map_or(GoodKind::Drink, |g| g.kind);
                 let key = PendingKey::Slot(entity, index);
                 let current = pending.0.get(&key).map_or(slot.price, |(p, _)| *p);
-                let price = stepped(
-                    current,
-                    price_step(current, kind),
-                    request.direction,
-                    request.steps,
-                );
+                let price = change.apply(current, price_step(current, kind));
                 if price == current {
                     continue;
                 }
@@ -1744,12 +1838,7 @@ fn apply_steps(
                     .0
                     .get(&key)
                     .map_or(first_stock.slots[*first_index].price, |(p, _)| *p);
-                let price = stepped(
-                    current,
-                    price_step(current, GoodKind::Fuel),
-                    request.direction,
-                    request.steps,
-                );
+                let price = change.apply(current, price_step(current, GoodKind::Fuel));
                 if price == current {
                     continue;
                 }
@@ -1770,7 +1859,7 @@ fn apply_steps(
                     .0
                     .get(&PendingKey::LandingFee)
                     .map_or(settings.landing_fee, |(p, _)| *p);
-                let fee = stepped(current, fee_step(current), request.direction, request.steps);
+                let fee = change.apply(current, fee_step(current));
                 if fee == current {
                     continue;
                 }
@@ -1856,16 +1945,20 @@ mod tests {
     #[test]
     fn fair_price_warning() {
         assert_eq!(
-            fair_line(Money::hundredths(250), Money::hundredths(250)).1,
+            fair_line(Money::hundredths(250), Money::hundredths(250), 1.0).1,
             MUTED
         );
         assert_eq!(
-            fair_line(Money::hundredths(300), Money::hundredths(250)).1,
+            fair_line(Money::hundredths(320), Money::hundredths(250), 1.0).1,
             WARN
         );
         assert_eq!(
-            fair_line(Money::hundredths(400), Money::hundredths(250)).1,
+            fair_line(Money::hundredths(400), Money::hundredths(250), 1.0).1,
             BAD
+        );
+        assert_eq!(
+            fair_line(Money::hundredths(150), Money::hundredths(250), 1.0).1,
+            crate::price_slider::CHEAP
         );
     }
 }

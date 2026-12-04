@@ -189,13 +189,13 @@ pub struct JobBoard {
     /// Open, unparked jobs, per role.
     claimable: [RoleIndex; StaffRole::COUNT],
     /// Open jobs, parked ones included, by posting tick, per kind.
-    open_by_age: [BTreeSet<(u64, JobId)>; 4],
+    open_by_age: [BTreeSet<(u64, JobId)>; JobKind::COUNT],
     /// Claimed jobs and who has them.
     claimed: BTreeMap<JobId, Entity>,
     parked: BTreeSet<JobId>,
     /// Claimed and parked jobs, per kind.
-    claimed_count: [u32; 4],
-    parked_count: [u32; 4],
+    claimed_count: [u32; JobKind::COUNT],
+    parked_count: [u32; JobKind::COUNT],
     /// Recently finished or cancelled jobs.
     finished: HashMap<JobId, JobState>,
     finished_order: VecDeque<(u64, JobId)>,

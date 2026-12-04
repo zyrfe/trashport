@@ -363,6 +363,26 @@ pub fn toggle_overlay(overlay: &mut view::surface::TileOverlay) {
     };
 }
 
+/// Space toggles pause, resuming at normal speed.
+pub(crate) fn pause_hotkey(
+    keys: Res<ButtonInput<KeyCode>>,
+    captured: Option<Res<camera::KeyboardCaptured>>,
+    clock: Option<Res<GameClock>>,
+    mut set_speed: MessageWriter<SetSpeed>,
+) {
+    if !keys.just_pressed(KeyCode::Space) || captured.is_some_and(|c| c.0) {
+        return;
+    }
+    let Some(clock) = clock else {
+        return;
+    };
+    set_speed.write(SetSpeed(if clock.speed == GameSpeed::Paused {
+        GameSpeed::Normal
+    } else {
+        GameSpeed::Paused
+    }));
+}
+
 /// O toggles the overlay.
 pub(crate) fn overlay_hotkey(
     keys: Res<ButtonInput<KeyCode>>,

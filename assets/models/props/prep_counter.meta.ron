@@ -1,0 +1,8 @@
+(
+    id: "prep_counter",
+    category: "props",
+    bounds: (min: (-0.97, 0.0, -0.46), max: (0.97, 1.11, 0.475)),
+    sockets: {},
+    animations: [],
+    triangles: 4182,
+)

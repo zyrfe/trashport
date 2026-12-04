@@ -1159,6 +1159,7 @@ dependencies = [
  "bevy_anti_alias",
  "bevy_app",
  "bevy_asset",
+ "bevy_audio",
  "bevy_camera",
  "bevy_clipboard",
  "bevy_color",
@@ -2394,6 +2395,7 @@ dependencies = [
  "bevy",
  "buildtools",
  "camera",
+ "sound",
  "ui",
  "view",
 ]
@@ -2515,6 +2517,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e1aaf9b65849a68662ac6c0810c8893a765c960b907dd7cfab9c4a50bf764fbc"
 dependencies = [
  "const_soft_float",
+]
+
+[[package]]
+name = "construction"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "bevy_replicon",
+ "build",
+ "clock",
+ "content",
+ "grid",
+ "jobs",
+ "nav",
+ "net",
+ "protocol",
+ "ron",
+ "save",
+ "serde",
 ]
 
 [[package]]
@@ -3570,6 +3591,12 @@ dependencies = [
  "glam",
  "tinyvec",
 ]
+
+[[package]]
+name = "hound"
+version = "3.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "62adaabb884c94955b19907d60019f4e145d091c75345379e70d1ee696f7854f"
 
 [[package]]
 name = "http"
@@ -5626,6 +5653,7 @@ checksum = "d0a536bb79db59098ef71a4dd4246c02eb87b316deceb1b68e0cde7167ec01eb"
 dependencies = [
  "cpal",
  "dasp_sample",
+ "hound",
  "num-rational",
  "thiserror 2.0.21",
  "tracing",
@@ -5926,6 +5954,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
+name = "showcase"
+version = "0.1.0"
+dependencies = [
+ "assetpipe",
+ "bevy",
+ "clap",
+ "ron",
+ "serde",
+]
+
+[[package]]
 name = "sim"
 version = "0.1.0"
 dependencies = [
@@ -5934,6 +5973,7 @@ dependencies = [
  "bevy_replicon_renet",
  "build",
  "clock",
+ "construction",
  "content",
  "economy",
  "fields",
@@ -6046,6 +6086,19 @@ version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dd538fb6910ac1099850255cf94a94df6551fbdd602454387d0adb2d1ca6dead"
 dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "sound"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "camera",
+ "content",
+ "net",
+ "protocol",
+ "ron",
  "serde",
 ]
 
@@ -6503,12 +6556,14 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "bevy_replicon",
+ "build",
  "buildtools",
  "camera",
  "content",
  "net",
  "protocol",
  "save",
+ "sound",
  "view",
 ]
 

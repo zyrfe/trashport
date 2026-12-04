@@ -43,6 +43,9 @@ pub struct RoomRecord {
     /// Whether an entrance could be reached from outdoors when it was last
     /// worked out.
     pub(crate) reachable: bool,
+    /// The kitchen next door that cooks for it, if its type is served by
+    /// kitchens and one shares an open edge with it.
+    pub(crate) kitchen: Option<RoomId>,
     pub(crate) revision: u64,
 }
 
@@ -155,6 +158,13 @@ impl RoomRecord {
         self.reachable
     }
 
+    /// The kitchen next door that cooks for it, working or not (see
+    /// `RoomTypeDef::kitchen_for`). [`Rooms::kitchen_for`] gives it only
+    /// when it is working.
+    pub fn kitchen(&self) -> Option<RoomId> {
+        self.kitchen
+    }
+
     /// The replicated identity component, as it should be.
     pub fn room(&self) -> Room {
         Room {
@@ -209,6 +219,8 @@ pub struct Rooms {
     /// Working rooms per need, with their bounds, for nearest-room queries.
     serving: [BTreeMap<RoomId, (TileRect, Entity)>; RoomNeed::COUNT],
     object_rooms: HashMap<Entity, RoomId>,
+    /// Per kitchen, the rooms next door it cooks for.
+    supplied: BTreeMap<RoomId, BTreeSet<RoomId>>,
     pub(crate) dirty: BTreeSet<RoomId>,
     /// Status recomputes since the game started.
     pub(crate) recomputes: u64,
@@ -221,6 +233,7 @@ impl Default for Rooms {
             next_id: 1,
             serving: Default::default(),
             object_rooms: HashMap::new(),
+            supplied: BTreeMap::new(),
             dirty: BTreeSet::new(),
             recomputes: 0,
         }
@@ -279,6 +292,53 @@ impl Rooms {
     /// The room an object counts for: the one its whole footprint is in.
     pub fn room_of_object(&self, object: Entity) -> Option<RoomId> {
         self.object_rooms.get(&object).copied()
+    }
+
+    /// The rooms next door that kitchen `kitchen` cooks for, working or
+    /// not, in id order.
+    pub fn supplied_by(&self, kitchen: RoomId) -> impl Iterator<Item = RoomId> + '_ {
+        self.supplied.get(&kitchen).into_iter().flatten().copied()
+    }
+
+    /// Every (kitchen, room it cooks for) pair, in id order.
+    pub fn kitchen_links(&self) -> impl Iterator<Item = (RoomId, RoomId)> + '_ {
+        self.supplied
+            .iter()
+            .flat_map(|(&kitchen, rooms)| rooms.iter().map(move |&room| (kitchen, room)))
+    }
+
+    /// The working kitchen that cooks for `room`, if it has one.
+    pub fn kitchen_for(&self, room: RoomId) -> Option<&RoomRecord> {
+        self.get(room)?
+            .kitchen
+            .and_then(|kitchen| self.get(kitchen))
+            .filter(|kitchen| kitchen.is_working())
+    }
+
+    /// The room whose orders meals cooked in `room` go to: for a kitchen,
+    /// the rooms it cooks for; for any other room, itself.
+    pub fn order_rooms(&self, room: RoomId) -> Vec<RoomId> {
+        match self.supplied.get(&room) {
+            Some(rooms) => rooms.iter().copied().collect(),
+            None => vec![room],
+        }
+    }
+
+    /// The room whose books a sale made at `object` goes in: the room the
+    /// object counts for, unless that is a kitchen, when it is the room it
+    /// cooks for that `at` is in, or failing that the first one.
+    pub fn books_for(&self, object: Entity, at: Option<TilePos>) -> Option<RoomId> {
+        let room = self.room_of_object(object)?;
+        let Some(supplied) = self.supplied.get(&room) else {
+            return Some(room);
+        };
+        let inside = at.and_then(|at| {
+            supplied
+                .iter()
+                .copied()
+                .find(|id| self.get(*id).is_some_and(|record| record.contains(at)))
+        });
+        inside.or_else(|| supplied.first().copied()).or(Some(room))
     }
 
     /// Working rooms that serve `need`, in id order.
@@ -374,7 +434,32 @@ impl Rooms {
                 self.object_rooms.remove(object);
             }
         }
+        self.relink(id, record.kitchen, None);
+        // The rooms it cooked for have lost their kitchen.
+        if let Some(supplied) = self.supplied.remove(&id) {
+            for room in supplied {
+                self.mark_dirty(room);
+            }
+        }
         Some(record)
+    }
+
+    /// Moves `room` from kitchen `old`'s list to kitchen `new`'s.
+    pub(crate) fn relink(&mut self, room: RoomId, old: Option<RoomId>, new: Option<RoomId>) {
+        if old == new {
+            return;
+        }
+        if let Some(old) = old
+            && let Some(supplied) = self.supplied.get_mut(&old)
+        {
+            supplied.remove(&room);
+            if supplied.is_empty() {
+                self.supplied.remove(&old);
+            }
+        }
+        if let Some(new) = new {
+            self.supplied.entry(new).or_default().insert(room);
+        }
     }
 
     pub(crate) fn mark_dirty(&mut self, id: RoomId) {

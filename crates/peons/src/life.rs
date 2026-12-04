@@ -325,6 +325,30 @@ impl RoomLife {
             .map_or(0, |queue| queue.iter().filter(|o| !o.ready).count())
     }
 
+    /// Meals still to cook across the orders of `rooms`: for a cook in a
+    /// back kitchen, every room it cooks for.
+    pub fn pending_in(&self, rooms: &[RoomId]) -> usize {
+        rooms.iter().map(|&room| self.pending(room)).sum()
+    }
+
+    /// Adds the cooks on duty in each back kitchen to the rooms it cooks
+    /// for, `links` giving (kitchen, room) pairs: a hungry customer counts
+    /// them as the room's own, since they cook its orders and come through
+    /// to its counter.
+    pub fn share_kitchen_duty(&mut self, links: impl IntoIterator<Item = (RoomId, RoomId)>) {
+        let mut added: Vec<(RoomId, u8)> = Vec::new();
+        for (kitchen, room) in links {
+            let cooks = self.duty(kitchen).cooks;
+            if cooks > 0 {
+                added.push((room, cooks));
+            }
+        }
+        for (room, cooks) in added {
+            let duty = self.duty.entry(room).or_default();
+            duty.cooks = duty.cooks.saturating_add(cooks);
+        }
+    }
+
     /// Whether `room`'s kitchen has something still to cook.
     pub fn has_cooking(&self, room: RoomId) -> bool {
         self.kitchens
@@ -350,15 +374,41 @@ impl RoomLife {
     }
 
     fn cook_batch(&mut self, room: RoomId, speed: f32, now: Option<u64>) -> bool {
-        let Some(queue) = self.kitchens.get_mut(&room) else {
-            return false;
-        };
+        self.cook_batch_in(&[room], speed, now)
+    }
+
+    /// As [`RoomLife::cook_at`], across the orders of `rooms`, oldest
+    /// first: a back kitchen's cook works through every room it cooks for.
+    pub fn cook_in(&mut self, rooms: &[RoomId], speed: f32, now: u64) -> bool {
+        self.cook_batch_in(rooms, speed, Some(now))
+    }
+
+    fn cook_batch_in(&mut self, rooms: &[RoomId], speed: f32, now: Option<u64>) -> bool {
+        // The batch: the oldest orders not yet ready, across the rooms.
+        let mut batch: Vec<(u64, RoomId)> = Vec::new();
+        for &room in rooms {
+            let Some(queue) = self.kitchens.get(&room) else {
+                continue;
+            };
+            batch.extend(
+                queue
+                    .iter()
+                    .filter(|o| !o.ready && (now.is_none() || o.worked != now))
+                    .take(crate::tuning::MEALS_PER_BATCH)
+                    .map(|o| (o.id, room)),
+            );
+        }
+        batch.sort_unstable();
+        batch.truncate(crate::tuning::MEALS_PER_BATCH);
         let mut done = false;
-        for order in queue
-            .iter_mut()
-            .filter(|o| !o.ready && (now.is_none() || o.worked != now))
-            .take(crate::tuning::MEALS_PER_BATCH)
-        {
+        for (id, room) in batch {
+            let Some(order) = self
+                .kitchens
+                .get_mut(&room)
+                .and_then(|queue| queue.iter_mut().find(|o| o.id == id))
+            else {
+                continue;
+            };
             order.worked = now;
             order.left -= speed;
             if order.left <= 0.0 {

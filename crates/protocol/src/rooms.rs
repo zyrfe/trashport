@@ -200,6 +200,11 @@ pub struct ObjectNeed {
     /// What the checklist calls several. Defaults to the label plus "s".
     #[serde(default)]
     pub plural: Option<String>,
+    /// A working kitchen next door (a room type whose `kitchen_for` names
+    /// this one) stands in for these objects, and for the room's staff: a
+    /// diner with a back kitchen needs no cooker of its own.
+    #[serde(default)]
+    pub from_kitchen: bool,
 }
 
 impl ObjectNeed {
@@ -311,6 +316,12 @@ pub struct RoomTypeDef {
     /// the same, 2 twice as fast. Read by the cleanliness system.
     #[serde(default = "one_f32")]
     pub mess_multiplier: f32,
+    /// Room types this one is a kitchen for. A room of one of them that
+    /// shares an open edge or a doorway with a room of this type is
+    /// supplied by it: this room's cooks cook its orders, and its cookers'
+    /// meals are sold at its counter. See `ObjectNeed::from_kitchen`.
+    #[serde(default)]
+    pub kitchen_for: Vec<String>,
 }
 
 impl RoomTypeDef {
@@ -322,6 +333,16 @@ impl RoomTypeDef {
 
     pub fn serves(&self, need: RoomNeed) -> bool {
         self.serves.contains(&need)
+    }
+
+    /// Whether it is a kitchen for some room type.
+    pub fn is_kitchen(&self) -> bool {
+        !self.kitchen_for.is_empty()
+    }
+
+    /// Whether it is a kitchen for rooms of type `kind`.
+    pub fn is_kitchen_for(&self, kind: &str) -> bool {
+        self.kitchen_for.iter().any(|k| k == kind)
     }
 
     pub fn color_array(&self) -> [u8; 3] {
@@ -447,6 +468,9 @@ pub enum RoomProblem {
         plural: String,
         broken: u16,
     },
+    /// It counts on the kitchen next door for its cooking, and that kitchen
+    /// is not working.
+    KitchenNotWorking,
 }
 
 impl RoomProblem {
@@ -483,6 +507,7 @@ impl RoomProblem {
                 side.label()
             ),
             RoomProblem::NoEntrance => "Has no way in".to_owned(),
+            RoomProblem::KitchenNotWorking => "The kitchen next door is not working".to_owned(),
             RoomProblem::Unreachable => "Cannot be reached".to_owned(),
             RoomProblem::OutOfOrder {
                 name,
@@ -699,6 +724,10 @@ pub struct RoomStats {
     /// Objects inside that are out of order.
     pub out_of_order: u16,
     pub quality: RoomQuality,
+    /// The kitchen next door that cooks for it, if any (see
+    /// `RoomTypeDef::kitchen_for`), working or not.
+    #[serde(default)]
+    pub kitchen: Option<RoomId>,
 }
 
 impl RoomStats {

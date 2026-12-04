@@ -15,6 +15,7 @@ fn app() -> App {
         .insert_resource(data)
         .init_resource::<Grid>()
         .init_resource::<ObjectIndex>()
+        .init_resource::<build::Blueprints>()
         .init_resource::<ModelMetas>()
         .init_resource::<CursorOnPlane>()
         .init_resource::<PointerOverUi>()
@@ -150,10 +151,10 @@ fn a_room_door_click_replaces_the_wall_under_the_cursor() {
     let grid = app.world().resource::<Grid>();
     assert_eq!(grid.wall(edge), WallId::DOORWAY);
     assert_eq!(grid.wall(neighbor), WallId(2));
-    app.world_mut().write_message(WorldRightClick);
+    right_click(&mut app);
     frame(&mut app, 30.2, 31.7, Mouse::Hold);
     assert_eq!(app.world().resource::<RoomTool>().mode, RoomMode::Designate);
-    assert_eq!(app.world().resource::<ActiveTool>().tool, Tool::Rooms);
+    assert_eq!(app.world().resource::<ActiveTool>().tool, Tool::Select);
     assert!(app.world().resource::<Preview>().command.is_none());
 }
 
@@ -192,8 +193,26 @@ fn object_click_places_rotated_and_centred() {
     );
 }
 
+/// A right click in the world: a press, then a release with no pan.
+fn right_click(app: &mut App) {
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .press(MouseButton::Right);
+    app.update();
+    {
+        let mut buttons = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+        buttons.release(MouseButton::Right);
+        buttons.clear();
+    }
+    app.world_mut().write_message(WorldRightClick);
+    app.update();
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .clear();
+}
+
 #[test]
-fn putting_down_an_object_resumes_inspection_with_the_palette_open() {
+fn a_right_click_puts_the_held_object_away_like_esc() {
     let mut app = app();
     let cabinet = spawn_box(&mut app, 32, 30, view::PickKind::Object, 2.0);
     select(&mut app, Tool::Object);
@@ -203,22 +222,40 @@ fn putting_down_an_object_resumes_inspection_with_the_palette_open() {
         Some(BuildCommand::PlaceObject { .. })
     ));
 
-    app.world_mut().write_message(WorldRightClick);
-    assert!(frame(&mut app, 30.5, 30.5, Mouse::Press).is_empty());
-    let active = app.world().resource::<ActiveTool>();
-    assert_eq!(active.tool, Tool::Object);
-    assert_eq!(active.object, None);
+    right_click(&mut app);
+    assert!(frame(&mut app, 30.5, 30.5, Mouse::Hold).is_empty());
+    assert_eq!(app.world().resource::<ActiveTool>().tool, Tool::Select);
     assert!(app.world().resource::<Preview>().command.is_none());
-    frame(&mut app, 30.5, 30.5, Mouse::Release);
     assert!(frame(&mut app, 32.5, 30.5, Mouse::Press).is_empty());
     assert_eq!(selected(&app), Some(cabinet));
+}
 
-    app.world_mut().resource_mut::<ActiveTool>().object = Some("food_cabinet".into());
-    frame(&mut app, 32.5, 30.5, Mouse::Release);
-    assert!(matches!(
-        frame(&mut app, 32.5, 30.5, Mouse::Press).as_slice(),
-        [BuildCommand::PlaceObject { def, .. }] if def == "food_cabinet"
-    ));
+#[test]
+fn a_right_click_drops_a_drag_before_the_tool() {
+    let mut app = app();
+    select(&mut app, Tool::Floor);
+    frame(&mut app, 10.5, 10.5, Mouse::Press);
+    frame(&mut app, 12.5, 11.5, Mouse::Hold);
+    right_click(&mut app);
+    assert_eq!(*app.world().resource::<Gesture>(), Gesture::Idle);
+    assert_eq!(app.world().resource::<ActiveTool>().tool, Tool::Floor);
+    assert!(frame(&mut app, 12.5, 11.5, Mouse::Release).is_empty());
+    right_click(&mut app);
+    assert_eq!(app.world().resource::<ActiveTool>().tool, Tool::Select);
+}
+
+#[test]
+fn a_right_click_closes_the_selection_first_then_the_tool() {
+    let mut app = app();
+    let cabinet = spawn_box(&mut app, 40, 40, view::PickKind::Object, 2.0);
+    frame(&mut app, 40.5, 40.5, Mouse::Press);
+    frame(&mut app, 40.5, 40.5, Mouse::Release);
+    assert_eq!(selected(&app), Some(cabinet));
+    right_click(&mut app);
+    assert_eq!(selected(&app), None);
+    select(&mut app, Tool::Wall);
+    right_click(&mut app);
+    assert_eq!(app.world().resource::<ActiveTool>().tool, Tool::Select);
 }
 
 #[test]

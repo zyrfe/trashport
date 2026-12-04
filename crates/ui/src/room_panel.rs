@@ -19,8 +19,8 @@ use protocol::jobs::StaffRole;
 use protocol::peons::{StaffCommand, StaffId, StaffRoster};
 use protocol::research::RoomUnlocks;
 use protocol::rooms::{
-    Enclosure, Room, RoomCommand, RoomEntrances, RoomProblem, RoomShape, RoomStats, RoomStatus,
-    RoomTypeDef,
+    Enclosure, Room, RoomCommand, RoomEntrances, RoomId, RoomProblem, RoomShape, RoomStats,
+    RoomStatus, RoomTypeDef,
 };
 
 use crate::inspector::{InspectorPanel, PanelShape};
@@ -258,7 +258,24 @@ pub(crate) fn spawn_layout(parent: &mut ChildSpawnerCommands) {
 /// The checklist: every rule of the room's type, ticked when met, with the
 /// server's own wording for what is wrong. Problems the client has no rule
 /// for (a type it does not know, anything new) are listed unticked too.
-pub fn checklist(def: Option<&RoomTypeDef>, stats: &RoomStats, status: &RoomStatus) -> Vec<(bool, String)> {
+/// The rooms a room is linked to through a back kitchen, by name, for the
+/// checklist.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct KitchenLinks {
+    /// The kitchen next door that cooks for this room, and whether it works.
+    pub kitchen: Option<(String, bool)>,
+    /// For a kitchen: the rooms next door it cooks for.
+    pub cooks_for: Vec<String>,
+    /// For a kitchen: the names of the room types it is a kitchen for.
+    pub cooks_for_kinds: Vec<String>,
+}
+
+pub fn checklist(
+    def: Option<&RoomTypeDef>,
+    stats: &RoomStats,
+    status: &RoomStatus,
+    links: &KitchenLinks,
+) -> Vec<(bool, String)> {
     let mut lines = Vec::new();
     let mut used = vec![false; status.problems.len()];
     let mut take = |pick: &dyn Fn(&RoomProblem) -> bool| -> Vec<String> {
@@ -294,14 +311,43 @@ pub fn checklist(def: Option<&RoomTypeDef>, stats: &RoomStats, status: &RoomStat
             );
         }
         for need in &def.required {
-            let missing = take(&|p| matches!(p, RoomProblem::MissingObjects { tag, .. } if *tag == need.tag));
+            let mut missing =
+                take(&|p| matches!(p, RoomProblem::MissingObjects { tag, .. } if *tag == need.tag));
             let have = stats.count(&need.tag);
             let what = if need.count == 1 {
                 need.label()
             } else {
                 format!("{} {}", need.count, need.plural())
             };
-            rule(&mut lines, missing, format!("{} ({have} here)", capitalise(&what)));
+            let mut met = format!("{} ({have} here)", capitalise(&what));
+            if need.from_kitchen {
+                missing.extend(take(&|p| matches!(p, RoomProblem::KitchenNotWorking)));
+                match &links.kitchen {
+                    Some((name, true)) => met = format!("Cooking done in {name} next door"),
+                    Some(_) => {}
+                    None => {
+                        for line in &mut missing {
+                            line.push_str(", or a kitchen next door");
+                        }
+                    }
+                }
+            }
+            rule(&mut lines, missing, met);
+        }
+        if def.is_kitchen() {
+            if links.cooks_for.is_empty() {
+                let kinds = if links.cooks_for_kinds.is_empty() {
+                    def.kitchen_for.iter().map(|k| k.replace('_', " ")).collect()
+                } else {
+                    links.cooks_for_kinds.clone()
+                };
+                lines.push((
+                    false,
+                    format!("Nothing to cook for: build it next to a {}", kinds.join(" or ")),
+                ));
+            } else {
+                lines.push((true, format!("Cooks for {} next door", links.cooks_for.join(", "))));
+            }
         }
         if def.enclosure == Enclosure::Enclosed {
             let walls = take(&|p| {
@@ -321,6 +367,12 @@ pub fn checklist(def: Option<&RoomTypeDef>, stats: &RoomStats, status: &RoomStat
                 format!("A {role} assigned")
             } else {
                 format!("{} {role}s assigned", staff.count)
+            };
+            let met = match &links.kitchen {
+                Some((name, true)) if stats.staff < staff.count => {
+                    format!("{}s in {name} next door", capitalise(&role))
+                }
+                _ => met,
             };
             rule(&mut lines, no_staff, met);
         }
@@ -418,7 +470,42 @@ pub(crate) fn refresh_room_panel(
     let default_stats = RoomStats::default();
     let stats = stats.unwrap_or(&default_stats);
     let def = data.room_type(&room.kind);
-    let role = needed_role(def);
+    // A back kitchen next door, or the rooms a kitchen cooks for.
+    let links = KitchenLinks {
+        kitchen: stats.kitchen.and_then(|kitchen| {
+            rooms
+                .iter()
+                .find(|(other, ..)| other.id == kitchen)
+                .map(|(other, _, status, ..)| {
+                    (other.name.clone(), status.is_some_and(|s| s.working))
+                })
+        }),
+        cooks_for: if def.is_some_and(|d| d.is_kitchen()) {
+            let mut names: Vec<(RoomId, String)> = rooms
+                .iter()
+                .filter(|(_, _, _, other, ..)| other.is_some_and(|o| o.kitchen == Some(room.id)))
+                .map(|(other, ..)| (other.id, other.name.clone()))
+                .collect();
+            names.sort();
+            names.into_iter().map(|(_, name)| name).collect()
+        } else {
+            Vec::new()
+        },
+        cooks_for_kinds: def.map_or_else(Vec::new, |d| {
+            d.kitchen_for
+                .iter()
+                .map(|k| data.room_type(k).map_or_else(|| k.clone(), |t| t.name.clone()))
+                .collect()
+        }),
+    };
+    // A diner whose cooks work in the kitchen next door wants a clerk on
+    // its counter instead.
+    let front_of_house = links.kitchen.is_some() && needed_role(def) == Some(StaffRole::Cook);
+    let role = if front_of_house {
+        Some(StaffRole::Clerk)
+    } else {
+        needed_role(def)
+    };
     let default_roster = StaffRoster::default();
     let roster = roster.as_deref().unwrap_or(&default_roster);
     let today = ledger.map(|l| l.today.clone()).unwrap_or_default();
@@ -541,6 +628,15 @@ pub(crate) fn refresh_room_panel(
                 None => today.customers.to_string(),
             },
             RoomText::StaffHint => match role {
+                Some(role) if front_of_house => {
+                    let have = roster.assigned_to(room.id).count();
+                    tone = Some(if have > 0 { GOOD } else { MUTED });
+                    let kitchen = links.kitchen.as_ref().map_or("the kitchen", |(name, _)| name);
+                    format!(
+                        "The cooks work in {kitchen} next door; a {} here takes orders \u{00B7} {have} assigned",
+                        role.label().to_lowercase()
+                    )
+                }
                 Some(role) => {
                     let need = def.and_then(|d| d.staff.as_ref()).map_or(1, |s| s.count);
                     let have = roster.assigned_to(room.id).count();
@@ -570,7 +666,7 @@ pub(crate) fn refresh_room_panel(
     }
 
     // The lists.
-    let checks = checklist(def, stats, status);
+    let checks = checklist(def, stats, status, &links);
     let quality = quality_terms(stats).to_vec();
     let staff: Vec<(StaffId, String, bool)> = match role {
         Some(role) => {
@@ -889,13 +985,59 @@ mod tests {
                 },
             ],
         };
-        let lines = checklist(Some(diner), &stats, &status);
+        let lines = checklist(Some(diner), &stats, &status, &KitchenLinks::default());
         assert!(lines.contains(&(true, "At least 16 tiles (20 here)".into())));
         assert!(lines.contains(&(true, "Counter (1 here)".into())));
-        assert!(lines.contains(&(false, "Missing a cooker".into())));
+        assert!(lines.contains(&(false, "Missing a cooker, or a kitchen next door".into())));
         assert!(lines.contains(&(false, "Missing two tables".into())));
         assert!(lines.contains(&(true, "A way in".into())));
         assert!(lines.contains(&(false, "No cook assigned".into())));
         assert_eq!(lines.iter().filter(|(ok, _)| !ok).count(), 3);
+    }
+
+    #[test]
+    fn the_checklist_names_the_kitchen_next_door() {
+        let root = content::find_assets_root().expect("assets folder");
+        let data = content::load_game_data(&root).expect("data");
+        let diner = data.room_type("diner").unwrap();
+        let kitchen = data.room_type("kitchen").unwrap();
+        let stats = RoomStats {
+            area: 20,
+            widest: 4,
+            kitchen: Some(RoomId(2)),
+            ..default()
+        };
+        let working = RoomStatus {
+            working: true,
+            problems: Vec::new(),
+        };
+        let links = KitchenLinks {
+            kitchen: Some(("Grease Central".into(), true)),
+            ..default()
+        };
+        let lines = checklist(Some(diner), &stats, &working, &links);
+        assert!(lines.contains(&(true, "Cooking done in Grease Central next door".into())));
+        assert!(lines.contains(&(true, "Cooks in Grease Central next door".into())));
+
+        let closed = RoomStatus {
+            working: false,
+            problems: vec![RoomProblem::KitchenNotWorking],
+        };
+        let links = KitchenLinks {
+            kitchen: Some(("Grease Central".into(), false)),
+            ..default()
+        };
+        let lines = checklist(Some(diner), &stats, &closed, &links);
+        assert!(lines.contains(&(false, "The kitchen next door is not working".into())));
+        assert_eq!(lines.iter().filter(|(ok, _)| !ok).count(), 1);
+
+        let lines = checklist(Some(kitchen), &RoomStats::default(), &working, &KitchenLinks::default());
+        assert!(lines.contains(&(false, "Nothing to cook for: build it next to a diner".into())));
+        let links = KitchenLinks {
+            cooks_for: vec!["Greasy Joe's".into()],
+            ..default()
+        };
+        let lines = checklist(Some(kitchen), &RoomStats::default(), &working, &links);
+        assert!(lines.contains(&(true, "Cooks for Greasy Joe's next door".into())));
     }
 }

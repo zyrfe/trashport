@@ -279,8 +279,11 @@ impl PreparedGame {
         self.load.is_some()
     }
 
-    /// Puts the game into a server app, before its first update.
+    /// Puts the game into a server app, before its first update. A game a
+    /// person plays is built by its technicians: see
+    /// [`sim::build::Construction`].
     pub fn apply(self, app: &mut App) {
+        app.insert_resource(sim::build::Construction::Staffed);
         if let Some(slot) = self.slot {
             info!("saving into slot `{}` in {}", slot.id, slot.root);
             app.insert_resource(slot);

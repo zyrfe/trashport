@@ -242,6 +242,34 @@ fn orders_never_take_the_wallet_below_zero() {
 }
 
 #[test]
+fn orders_can_be_for_part_of_the_room_left() {
+    let data = data();
+    let fizz = data.good("fizz").unwrap();
+    let (mut wallet, mut ledger) = books(100);
+    let mut shelf = slot(2, 10, 240);
+    assert_eq!(
+        place_order_of(&mut shelf, fizz, 0, 0, &mut wallet, &mut ledger, None),
+        Err(OrderError::Nothing)
+    );
+    let cost = place_order_of(&mut shelf, fizz, 3, 0, &mut wallet, &mut ledger, None).unwrap();
+    assert_eq!(cost, Money::credits(3));
+    assert_eq!((shelf.units, shelf.incoming), (2, 3));
+    assert!(deliver(&mut shelf, tuning::DELIVERY_TICKS));
+    // More than fits orders only what fits.
+    let cost = place_order_of(&mut shelf, fizz, 50, 0, &mut wallet, &mut ledger, None).unwrap();
+    assert_eq!(cost, Money::credits(5));
+    assert_eq!((shelf.units, shelf.incoming), (5, 5));
+    // A part the wallet covers goes through where the whole would not.
+    let (mut wallet, mut ledger) = books(4);
+    let mut tank = slot(0, 10, 240);
+    assert!(place_order(&mut tank, fizz, 0, &mut wallet, &mut ledger, None).is_err());
+    assert!(tank.cannot_afford);
+    place_order_of(&mut tank, fizz, 4, 0, &mut wallet, &mut ledger, None).unwrap();
+    assert_eq!((tank.incoming, wallet.balance), (4, Money::ZERO));
+    assert!(!tank.cannot_afford);
+}
+
+#[test]
 fn customers_refuse_prices_above_their_limit() {
     let data = data();
     let mut stock = new_stock(data.object("fridge").unwrap(), &data, None).unwrap();
@@ -530,6 +558,7 @@ fn commands_set_prices_fees_and_orders() {
         EconomyCommand::RestockNow {
             object: tile,
             slot: 2,
+            units: None,
         },
     );
     app.update();
@@ -543,6 +572,7 @@ fn commands_set_prices_fees_and_orders() {
         EconomyCommand::RestockNow {
             object: tile,
             slot: 2,
+            units: None,
         },
     );
     send(

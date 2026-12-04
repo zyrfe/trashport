@@ -249,6 +249,30 @@ pub struct GoodDef {
     pub description: String,
 }
 
+impl GoodDef {
+    /// What one unit costs the port to order: wholesale times research's
+    /// [`Factor::WholesaleCost`](crate::research::Factor::WholesaleCost),
+    /// rounded to the hundredth. Orders are paid at it and sales book it as
+    /// their cost of goods.
+    pub fn order_cost(&self, modifiers: Option<&crate::research::Modifiers>) -> Money {
+        let factor =
+            modifiers.map_or(1.0, |m| m.get(crate::research::Factor::WholesaleCost) as f64);
+        self.wholesale.scaled(factor)
+    }
+}
+
+/// How many units at `unit_cost` each `balance` pays for. Nothing when the
+/// balance is negative; as many as fit in a `u32` when units are free.
+pub fn affordable_units(balance: Money, unit_cost: Money) -> u32 {
+    if balance.is_negative() {
+        return 0;
+    }
+    if unit_cost.0 <= 0 {
+        return u32::MAX;
+    }
+    (balance.0 / unit_cost.0).min(u32::MAX as i64) as u32
+}
+
 /// One good an object stocks, in `objects.ron`: `(good: "fizz", capacity: 24)`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct StockDef {
@@ -590,9 +614,15 @@ pub enum EconomyCommand {
         slot: usize,
         enabled: bool,
     },
-    /// Order enough to fill one slot now, at wholesale. Refused if an order
-    /// is already on its way, the slot is full, or the wallet cannot cover it.
-    RestockNow { object: TilePos, slot: usize },
+    /// Order stock for one slot now, at wholesale: `units` of it, or enough
+    /// to fill the slot when `None`. More than the slot has room for orders
+    /// only what fits. Refused if an order is already on its way, the slot
+    /// is full, `units` is zero, or the wallet cannot cover it.
+    RestockNow {
+        object: TilePos,
+        slot: usize,
+        units: Option<u32>,
+    },
     /// Set the landing fee. Must not be negative.
     SetLandingFee { fee: Money },
     /// Turn the sign: open for business, or closed to new ships.
@@ -611,6 +641,15 @@ mod tests {
         assert_eq!(Money::hundredths(123_450).whole(), "1,235 cr");
         assert_eq!(Money::credits(-1_000_000).whole(), "-1,000,000 cr");
         assert_eq!(Money::ZERO.to_string(), "0.00 cr");
+    }
+
+    #[test]
+    fn affordable_units_round_down() {
+        let cost = Money::hundredths(95);
+        assert_eq!(affordable_units(Money::credits(10), cost), 10);
+        assert_eq!(affordable_units(Money::hundredths(94), cost), 0);
+        assert_eq!(affordable_units(Money::credits(-5), cost), 0);
+        assert_eq!(affordable_units(Money::credits(5), Money::ZERO), u32::MAX);
     }
 
     #[test]

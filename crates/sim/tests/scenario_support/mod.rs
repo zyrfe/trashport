@@ -336,6 +336,7 @@ pub fn fix_fuel(app: &mut App) {
         EconomyCommand::RestockNow {
             object: tank,
             slot: 0,
+            units: None,
         },
     );
 }

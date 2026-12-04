@@ -105,6 +105,7 @@ impl Fixture {
             site: &self.site,
             data: &self.data,
             objects: &self.objects,
+            plans: None,
         }
     }
 
@@ -129,6 +130,7 @@ impl Fixture {
                     self.objects.insert(entity, object.clone());
                 }
                 BuildChange::DespawnObject { entity, .. } => self.objects.remove(*entity),
+                BuildChange::CancelBlueprint { .. } => unreachable!("this harness plans no blueprints"),
             }
         }
         Ok(plan)
@@ -375,6 +377,84 @@ fn server_applies_commands_through_the_hooks() {
         .map(|m| m.message.reason.clone())
         .collect();
     assert_eq!(reasons, ["Overlaps cabinet", "Not enough money"]);
+}
+
+#[test]
+fn staffed_construction_lays_out_blueprints_and_calls_them_off() {
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, net::NetPlugin::default(), BuildPlugin));
+    app.insert_resource(data())
+        .init_resource::<Grid>()
+        .insert_resource(Site::from_map(&data().maps[0]))
+        .insert_resource(Construction::Staffed);
+    #[derive(Resource, Default)]
+    struct Books {
+        spent: i64,
+        refunded: i64,
+    }
+    app.init_resource::<Books>();
+    app.add_observer(|applied: On<BuildApplied>, mut books: ResMut<Books>| {
+        books.spent += applied.cost;
+        for change in &applied.changes {
+            if let BuildChange::CancelBlueprint { refund, .. } = change {
+                books.refunded += refund;
+            }
+        }
+    });
+    app.update();
+    let send = |app: &mut App, message: BuildCommand| {
+        app.world_mut().write_message(FromClient {
+            client_id: ClientId::Server,
+            message,
+        });
+        app.update();
+    };
+    // Takes the refusals sent so far, so each check sees only its command's.
+    let reasons = |app: &mut App| -> Vec<String> {
+        app.world_mut()
+            .resource_mut::<Messages<ToClients<CommandRejected>>>()
+            .drain()
+            .map(|m| m.message.reason)
+            .collect()
+    };
+
+    send(&mut app, floor((0, 0), (1, 1), 0));
+    send(&mut app, place("cabinet", 0, 0, 0, 0));
+    assert_eq!(app.world().resource::<Grid>().count(grid::Layer::Floor), 0);
+    assert_eq!(app.world().resource::<ObjectIndex>().len(), 0);
+    assert_eq!(app.world().resource::<Blueprints>().len(), 5);
+    assert_eq!(app.world().resource::<Books>().spent, 40 + 100);
+
+    // Planned work counts: the cabinet is in the way, the floor is planned.
+    reasons(&mut app);
+    send(&mut app, place("cabinet", 0, 0, 0, 0));
+    assert_eq!(reasons(&mut app), ["Overlaps cabinet"]);
+    send(&mut app, floor((0, 0), (0, 0), 0));
+    assert_eq!(reasons(&mut app), ["Work is already planned here"]);
+
+    // Bulldozing planned work calls it off for all it cost.
+    send(&mut app, remove_at(0, 0, 0));
+    send(&mut app, remove_floor(1, 1, 0));
+    assert_eq!(app.world().resource::<Blueprints>().len(), 3);
+    assert_eq!(app.world().resource::<Books>().refunded, 100 + 10);
+
+    // A standing object marked for demolition is gone as planned: the
+    // tile takes new work while the object still stands.
+    app.insert_resource(Construction::Instant);
+    send(&mut app, place("cabinet", 5, 5, 0, 0));
+    app.insert_resource(Construction::Staffed);
+    send(&mut app, remove_at(5, 5, 0));
+    assert_eq!(app.world().resource::<ObjectIndex>().len(), 1);
+    reasons(&mut app);
+    send(&mut app, place("rug", 5, 5, 0, 0));
+    send(&mut app, place("cabinet", 5, 5, 0, 0));
+    assert_eq!(reasons(&mut app), Vec::<String>::new());
+    let mut query = app.world_mut().query::<&Blueprint>();
+    let demolitions = query
+        .iter(app.world())
+        .filter(|b| matches!(b.work, protocol::build::BlueprintWork::Demolish { .. }))
+        .count();
+    assert_eq!(demolitions, 1);
 }
 
 // ---------------------------------------------------------------------------

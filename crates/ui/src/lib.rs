@@ -33,6 +33,7 @@
 //! Nothing here blocks: confirmations are drawn inline in the panels, and
 //! Esc backs out one step at a time ([`panels`]).
 
+mod audio;
 pub mod celebrate;
 pub mod guide;
 pub mod guide_sync;
@@ -45,6 +46,8 @@ pub mod notices;
 pub mod panels;
 pub mod pointer;
 pub mod port;
+pub mod price_slider;
+pub mod restock_slider;
 pub mod research;
 pub mod room_panel;
 pub mod rooms_list;
@@ -108,6 +111,8 @@ impl Plugin for UiPlugin {
             .add_message::<menu::MenuRequest>()
             .add_message::<menu::MenuFeedback>()
             .add_observer(menu::on_menu_activate)
+            .add_observer(audio::activate)
+            .add_systems(Update, audio::labels)
             .add_message::<Explain>()
             .add_message::<guide::GuideAction>()
             .add_message::<guide::StepDone>()
@@ -185,6 +190,7 @@ impl Plugin for UiPlugin {
                         .chain(),
                     (port::show_port_panel, port::refresh_port_panel).chain(),
                     (hud::overlay_hotkey, notices::show_overlay_legend).chain(),
+                    hud::pause_hotkey,
                     notices::traffic_alerts.after(notices::raise_alerts),
                 )
                     .after(UiInputSystems),

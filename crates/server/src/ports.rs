@@ -1,5 +1,6 @@
 //! The standard ports a game grows through, scripted with real commands:
-//! a gas station, a truck stop, a promenade and a grand promenade, and the
+//! a gas station, a truck stop, a promenade, a grand promenade and the
+//! promenade with a back kitchen behind its diner, and the
 //! inherited station a new game starts with. Used by the simulation's
 //! multi-day tests and by the `slots` tool, which saves them as ready-made
 //! bases (`cargo run -p server --bin slots -- make promenade --days 5`).
@@ -358,6 +359,63 @@ pub fn grand_promenade(app: &mut App) {
     }
 }
 
+/// The promenade with its diner's cooking moved into a back kitchen behind
+/// it: the grill comes out of the diner for a third table, and a kitchen at
+/// x 17..=23, z 34..=37, walled except where it opens onto the diner, holds
+/// the grill, a rock oven, a deep fryer, a dishwasher, a prep counter and a
+/// cold store. Staffed like the promenade, with a second cook in the
+/// kitchen and a clerk on the diner's counter so the cooks only cook.
+pub fn back_kitchen(app: &mut App) {
+    app.world_mut().resource_mut::<Wallet>().balance += PROMENADE_SAVINGS;
+    promenade_row(app);
+    command(
+        app,
+        BuildCommand::RemoveObject {
+            tile: TilePos::new(17, 38, 0),
+        },
+    );
+    place(app, "table_set", 17, 38, 0);
+    let kitchen = rect(17, 34, 23, 37);
+    command(
+        app,
+        BuildCommand::PlaceFloor {
+            rect: kitchen,
+            floor: FloorId(1),
+        },
+    );
+    for wall in bay_walls(kitchen, WallId(1), &[Side::South], None) {
+        command(app, wall);
+    }
+    designate(app, "kitchen", kitchen);
+    // Cookers along the back wall, the cooks' aisle in front of them, a
+    // prep island and the cold store, and an aisle through to the diner.
+    place(app, "grill_unit", 17, 34, 0);
+    place(app, "rock_oven", 19, 34, 0);
+    place(app, "deep_fryer", 21, 34, 0);
+    place(app, "dishwasher", 23, 34, 0);
+    place(app, "prep_counter", 18, 36, 0);
+    place(app, "cold_store", 22, 36, 0);
+    for role in [
+        StaffRole::Janitor,
+        StaffRole::Janitor,
+        StaffRole::Janitor,
+        StaffRole::Clerk,
+        StaffRole::Clerk,
+    ] {
+        hire(app, role);
+    }
+    let kitchen = room_at(app, 17, 34);
+    for _ in 0..2 {
+        if let Some(cook) = hire(app, StaffRole::Cook) {
+            assign(app, cook, kitchen);
+        }
+    }
+    if let Some(clerk) = hire(app, StaffRole::Clerk) {
+        let diner = room_at(app, 17, 38);
+        assign(app, clerk, diner);
+    }
+}
+
 /// A port: a label, a script that builds it, and when technicians are
 /// hired (the day, and how many).
 #[derive(Clone, Copy)]
@@ -386,6 +444,11 @@ pub const GRAND_PROMENADE: Port = Port {
     label: "grand promenade",
     build: grand_promenade,
     technicians: Some((1, 2)),
+};
+pub const BACK_KITCHEN: Port = Port {
+    label: "back kitchen",
+    build: back_kitchen,
+    technicians: Some((1, 1)),
 };
 
 /// The gas station with nobody to mend it: no technician, ever.
@@ -425,11 +488,12 @@ pub const INHERITED_STATION: Port = Port {
 };
 
 /// Every port the `slots` tool can make, by the name it is asked for.
-pub const STANDARD: [(&str, Port); 5] = [
+pub const STANDARD: [(&str, Port); 6] = [
     ("gas-station", GAS_STATION),
     ("truck-stop", TRUCK_STOP),
     ("promenade", PROMENADE),
     ("grand-promenade", GRAND_PROMENADE),
+    ("back-kitchen", BACK_KITCHEN),
     ("inherited-station", INHERITED_STATION),
 ];
 

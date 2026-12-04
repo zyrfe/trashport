@@ -6,7 +6,9 @@
 //!   [`crate::EconomyBooks`], each one at an object that counts for a room
 //!   (`rooms::Rooms::room_of_object`: its whole footprint is inside) is
 //!   credited to that room: revenue, cost of goods, units, and the buyer as a
-//!   customer served, once per room per day.
+//!   customer served, once per room per day. A meal from a back kitchen's
+//!   cooker is credited to the diner it was sold in
+//!   (`rooms::Rooms::books_for`), and so is its refund.
 //! - **Wages**: staff assigned to a room in the replicated
 //!   `protocol::peons::StaffRoster` have their daily wage attributed to it as
 //!   it accrues, booked each game hour.
@@ -20,6 +22,7 @@ use std::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 use net::Role;
 use protocol::clock::{GameClock, TICKS_PER_DAY};
+use protocol::coords::TilePos;
 use protocol::economy::{Money, RoomLedger, RoomPeriod};
 use protocol::peons::{StaffRoster, StaffState};
 use protocol::rooms::{Room, RoomId};
@@ -37,6 +40,8 @@ pub struct SaleBooked {
     pub buyer: Option<Entity>,
     /// The object the sale was made at.
     pub object: Entity,
+    /// Where the buyer stood.
+    pub at: TilePos,
     pub sale: Sale,
 }
 
@@ -46,6 +51,9 @@ pub struct SaleBooked {
 #[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SaleRefunded {
     pub object: Entity,
+    /// The room the sale was made in, when the caller knows it: a meal
+    /// from a back kitchen is booked to the diner it was sold in.
+    pub room: Option<RoomId>,
     pub sale: Sale,
     pub wasted: Money,
 }
@@ -131,7 +139,11 @@ pub(crate) fn book_room_sales(
         return;
     };
     for refund in refunded.read() {
-        let Some(mut ledger) = room_ledger_entity(&rooms, refund.object)
+        let Some(mut ledger) = refund
+            .room
+            .filter(|room| rooms.get(*room).is_some())
+            .or_else(|| rooms.books_for(refund.object, None))
+            .and_then(|room| rooms.entity(room))
             .and_then(|entity| ledgers.get_mut(entity).ok())
         else {
             continue;
@@ -145,7 +157,7 @@ pub(crate) fn book_room_sales(
         });
     }
     for booked in booked.read() {
-        let Some(room) = rooms.room_of_object(booked.object) else {
+        let Some(room) = rooms.books_for(booked.object, Some(booked.at)) else {
             continue;
         };
         let Some(mut ledger) = rooms

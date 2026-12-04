@@ -1,0 +1,15 @@
+// Object id -> sound family. Unknown or absent ids are silent.
+// Families: pump, compressor, cooking, motor, arcade.
+{
+    "drink_cabinet": "compressor",
+    "food_cabinet": "compressor",
+    "cold_store": "compressor",
+    "grill_unit": "cooking",
+    "deep_fryer": "cooking",
+    "rock_oven": "cooking",
+    "noodle_counter": "cooking",
+    "dishwasher": "motor",
+    "research_bench": "motor",
+    "arcade_cabinet": "arcade",
+    "jukebox": "arcade",
+}

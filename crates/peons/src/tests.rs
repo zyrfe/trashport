@@ -1275,3 +1275,166 @@ fn firing_mid_job_reopens_it() {
         app.world().get_entity(janitor).is_err()
     });
 }
+
+// ---------------------------------------------------------------------------
+// Setting staff down: hiring onto a tile and moving them
+
+fn hire_at(app: &mut App, role: StaffRole, tile: TilePos) -> Option<Entity> {
+    let before = staff::roster_of(app.world_mut()).len();
+    command(app, StaffCommand::HireAt { role, tile });
+    app.world_mut().flush();
+    let roster = staff::roster_of(app.world_mut());
+    (roster.len() > before).then(|| roster.last().unwrap().0)
+}
+
+fn rejections(app: &mut App) -> Vec<String> {
+    app.world_mut()
+        .resource_mut::<Messages<protocol::feedback::CommandRejected>>()
+        .drain()
+        .map(|rejected| rejected.reason)
+        .collect()
+}
+
+#[test]
+fn hiring_onto_a_tile_sets_them_down_there_and_charges_the_fee() {
+    let mut app = test_app();
+    let fee = app
+        .world()
+        .resource::<GameData>()
+        .staff(StaffRole::Janitor)
+        .unwrap()
+        .hire_fee;
+    let before = balance(&app);
+    let tile = TilePos::new(30, 12, 0);
+    let janitor = hire_at(&mut app, StaffRole::Janitor, tile).expect("hired");
+    assert!(rejections(&mut app).is_empty());
+    assert_eq!(balance(&app), before - fee);
+    assert_eq!(app.world().resource::<Ledger>().today.hiring, fee);
+    let at = motion(&app, janitor).unwrap();
+    assert!(at.pos.distance(tile.center()) < 0.2, "on the tile: {}", at.pos);
+    assert_eq!(at.heading, staff::DROP_YAW);
+    // Already where they are going: no walk in from the edge.
+    assert_eq!(member(&app, janitor).unwrap().state, StaffState::Idle);
+    assert_eq!(staff_of(&app, janitor).unwrap().arrival, None);
+    assert_eq!(app.world().get::<Worker>(janitor).unwrap().tile, tile);
+    // With no work and no locker they wait about where they were put.
+    for _ in 0..30 {
+        tick(&mut app);
+    }
+    let pos = motion(&app, janitor).unwrap().pos;
+    assert!(pos.distance(tile.center()) < 0.5, "still there: {pos}");
+    assert_ne!(member(&app, janitor).unwrap().state, StaffState::Arriving);
+}
+
+#[test]
+fn hiring_onto_a_bad_tile_or_without_the_fee_is_refused_and_costs_nothing() {
+    let mut app = test_app();
+    // A cabinet stands on one tile, and a box of walls shuts in others.
+    place(&mut app, "drink_cabinet", 40, 40, 0);
+    wall(&mut app, (50, 50), (53, 50));
+    wall(&mut app, (53, 50), (53, 53));
+    wall(&mut app, (53, 53), (50, 53));
+    wall(&mut app, (50, 53), (50, 50));
+    tick(&mut app);
+    rejections(&mut app);
+    let before = balance(&app);
+    for (tile, why) in [
+        (TilePos::new(-1, 5, 0), "off the site"),
+        (TilePos::new(40, 40, 0), "can't stand"),
+        (TilePos::new(51, 51, 0), "shut off"),
+    ] {
+        assert_eq!(hire_at(&mut app, StaffRole::Janitor, tile), None);
+        let refused = rejections(&mut app);
+        assert_eq!(refused.len(), 1, "{tile:?}");
+        assert!(refused[0].contains(why), "{tile:?}: {}", refused[0]);
+        assert_eq!(balance(&app), before, "nothing charged for {tile:?}");
+    }
+    // A good tile with too little money.
+    let fee = app
+        .world()
+        .resource::<GameData>()
+        .staff(StaffRole::Janitor)
+        .unwrap()
+        .hire_fee;
+    app.world_mut().resource_mut::<Wallet>().balance = fee - Money::credits(1);
+    assert_eq!(
+        hire_at(&mut app, StaffRole::Janitor, TilePos::new(30, 12, 0)),
+        None
+    );
+    let refused = rejections(&mut app);
+    assert_eq!(refused.len(), 1);
+    assert!(refused[0].contains("Not enough money"), "{}", refused[0]);
+    assert_eq!(balance(&app), fee - Money::credits(1));
+    assert!(staff::roster_of(app.world_mut()).is_empty());
+}
+
+#[test]
+fn moving_staff_sets_them_down_and_sends_their_job_back() {
+    let mut app = test_app();
+    let janitor = hire_at(&mut app, StaffRole::Janitor, TilePos::new(20, 20, 0)).unwrap();
+    let job = post_job(&mut app, JobKind::CleanTile, 25, 25, 5000);
+    run_until(&mut app, 1500, "working", |app| {
+        matches!(task(app, janitor), Some(Task::Work { .. }))
+    });
+    assert_eq!(job_state(&app, job), Some(JobState::Claimed));
+    let id = member(&app, janitor).unwrap().id;
+    let target = TilePos::new(60, 30, 0);
+    command(&mut app, StaffCommand::Move { staff: id, tile: target });
+    assert!(rejections(&mut app).is_empty());
+    let at = motion(&app, janitor).unwrap();
+    assert!(at.pos.distance(target.center()) < 0.5, "moved: {}", at.pos);
+    assert!(!at.moving);
+    assert_eq!(job_state(&app, job), Some(JobState::Open), "the job went back");
+    assert_eq!(staff_of(&app, janitor).unwrap().job, None);
+    assert_eq!(app.world().get::<Worker>(janitor).unwrap().tile, target);
+    assert!(app.world().get::<Walker>(janitor).unwrap().goal.is_none());
+    // They decide afresh from there, and walk back to the work.
+    run_until(&mut app, 1500, "working again", |app| {
+        matches!(task(app, janitor), Some(Task::Work { .. }))
+    });
+    assert_eq!(job_state(&app, job), Some(JobState::Claimed));
+
+    // A bad tile is refused and they stay put.
+    let here = motion(&app, janitor).unwrap().pos;
+    command(
+        &mut app,
+        StaffCommand::Move {
+            staff: id,
+            tile: TilePos::new(-3, 30, 0),
+        },
+    );
+    assert_eq!(rejections(&mut app).len(), 1);
+    assert!(motion(&app, janitor).unwrap().pos.distance(here) < 0.5);
+}
+
+#[test]
+fn staff_who_have_been_let_go_cannot_be_moved() {
+    let mut app = test_app();
+    let janitor = hire_at(&mut app, StaffRole::Janitor, TilePos::new(20, 20, 0)).unwrap();
+    let id = member(&app, janitor).unwrap().id;
+    command(&mut app, StaffCommand::Fire { staff: id });
+    tick(&mut app);
+    rejections(&mut app);
+    let here = motion(&app, janitor).unwrap().pos;
+    command(
+        &mut app,
+        StaffCommand::Move {
+            staff: id,
+            tile: TilePos::new(40, 20, 0),
+        },
+    );
+    let refused = rejections(&mut app);
+    assert_eq!(refused.len(), 1);
+    assert!(refused[0].contains("let go"), "{}", refused[0]);
+    assert!(motion(&app, janitor).unwrap().pos.distance(here) < 0.5);
+    assert!(staff_of(&app, janitor).unwrap().fired);
+    // Nobody of that number at all.
+    command(
+        &mut app,
+        StaffCommand::Move {
+            staff: StaffId(999),
+            tile: TilePos::new(40, 20, 0),
+        },
+    );
+    assert_eq!(rejections(&mut app).len(), 1);
+}

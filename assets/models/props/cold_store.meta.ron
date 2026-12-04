@@ -1,0 +1,8 @@
+(
+    id: "cold_store",
+    category: "props",
+    bounds: (min: (-0.965, 0.0, -0.4806), max: (0.965, 2.18, 0.495)),
+    sockets: {},
+    animations: [],
+    triangles: 3330,
+)

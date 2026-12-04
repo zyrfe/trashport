@@ -61,7 +61,8 @@ enum Command {
     },
     /// Makes a slot from a scripted port played for some game days.
     Make {
-        /// gas-station, truck-stop, promenade, grand-promenade or inherited-station.
+        /// gas-station, truck-stop, promenade, grand-promenade, back-kitchen or
+        /// inherited-station.
         port: String,
         #[arg(long, default_value_t = 1)]
         days: u64,

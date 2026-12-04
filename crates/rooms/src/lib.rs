@@ -61,12 +61,12 @@ use protocol::rooms::{
 
 pub use commands::{
     MAX_RECT_AREA, MAX_ROOM_TILES, RoomAction, RoomApplied, RoomContext, RoomPlan,
-    RoomRejection, RoomRequest, apply_plan, check_tile, plan,
+    RoomRejection, RoomRequest, apply_plan, check_tile, floored, plan,
 };
 pub use map::{RoomChunk, RoomChunkChanged, RoomChunkKey, RoomChunkTiles, RoomMap};
 pub use protocol::rooms::RoomId;
 pub use registry::{Nearest, RoomIndex, RoomInputs, RoomLookup, RoomRecord, Rooms};
-pub use status::{EvalContext, Evaluation, evaluate};
+pub use status::{EvalContext, Evaluation, NoOtherRooms, OtherRooms, evaluate, evaluate_with, open_neighbours};
 
 pub struct RoomsPlugin;
 
@@ -115,6 +115,7 @@ impl Plugin for RoomsPlugin {
             .add_observer(registry::unindex_room)
             .add_observer(map::forget_removed_chunk)
             .add_observer(follow::guard_floor_removal)
+            .add_observer(follow::planned_floor_gone)
             .add_observer(follow::object_placed)
             .add_observer(follow::object_removed)
             .add_observer(follow::object_broke)
@@ -224,6 +225,32 @@ pub fn validate(data: &GameData) -> Result<(), String> {
                     def.id, rule.need
                 ));
             }
+        }
+        for kind in &def.kitchen_for {
+            match data.room_type(kind) {
+                None => {
+                    return Err(format!(
+                        "room type `{}` is a kitchen for `{kind}`, which is no room type",
+                        def.id
+                    ));
+                }
+                Some(fed) if fed.is_kitchen() => {
+                    return Err(format!(
+                        "room type `{}` is a kitchen for `{kind}`, which is a kitchen itself",
+                        def.id
+                    ));
+                }
+                Some(_) => {}
+            }
+        }
+        let fed = data.rooms.iter().any(|t| t.is_kitchen_for(&def.id));
+        if let Some(need) = def.required.iter().find(|need| need.from_kitchen)
+            && !fed
+        {
+            return Err(format!(
+                "room type `{}` takes `{}` from a kitchen, but no room type is a kitchen for it",
+                def.id, need.tag
+            ));
         }
     }
     Ok(())

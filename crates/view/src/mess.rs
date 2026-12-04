@@ -48,6 +48,7 @@ pub fn expected_work_seconds(kind: Option<JobKind>) -> f32 {
         Some(JobKind::EmptyBin) => 2.5,
         Some(JobKind::Repair) => 9.0,
         Some(JobKind::ClearNest) => 6.0,
+        Some(JobKind::Build) => 4.0,
         None => 4.0,
     }
 }

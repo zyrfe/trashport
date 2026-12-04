@@ -1009,7 +1009,7 @@ fn prune_claims(
     let dropped = life.prune_orders(|customer, room, id| {
         task(customer).is_some_and(|t| life::waits_for_order(&t, room, id))
     });
-    for (_, order) in dropped {
+    for (room, order) in dropped {
         let Some(paid) = order.paid else {
             continue;
         };
@@ -1022,7 +1022,7 @@ fn prune_claims(
             .as_mut()
             .and_then(|stock| stock.slots.get_mut(paid.slot))
             .filter(|slot| slot.good == good);
-        till.refund(slot, &good, paid.source, paid.sale, restock);
+        till.refund(slot, &good, paid.source, paid.sale, restock, Some(room));
         if !restock {
             life.stats.meals_wasted += 1;
         }
@@ -1831,6 +1831,10 @@ fn run_peons(
         life.see(entity, &brain.task, role, |post| {
             visit::has_tag(&world, post, tuning::TAG_COUNTER)
         });
+    }
+    // Cooks in a back kitchen are on duty for the rooms it cooks for.
+    if let Some(rooms) = world.rooms {
+        life.share_kitchen_duty(rooms.kitchen_links());
     }
     let mut lines = queue::Lines::default();
     let mut used = Vec::new();

@@ -485,7 +485,7 @@ fn repository_tree_is_sound() {
 
     // Rooms are what the classes open: the snack bar from the start, the
     // staff room with a cheap first project, the diner, lounge and restroom
-    // at Truck Stop, the shop and workshop at Waystation.
+    // at Truck Stop, the shop, workshop and back kitchen at Waystation.
     let rooms = rules::room_unlocks(&data, &done(&[]), ClassRank::FIRST);
     assert_eq!(rooms.unlocked.len() + rooms.locked.len(), data.rooms.len());
     assert!(rooms.is_unlocked("snack_bar"));
@@ -500,6 +500,7 @@ fn repository_tree_is_sound() {
         ("restroom", 1),
         ("shop", 2),
         ("workshop", 2),
+        ("kitchen", 2),
     ] {
         assert_eq!(
             rooms.lock(room).and_then(|lock| lock.class),
@@ -521,7 +522,7 @@ fn repository_tree_is_sound() {
             _ => None,
         })
         .collect();
-    for room in ["diner", "lounge", "restroom", "shop", "workshop"] {
+    for room in ["diner", "lounge", "restroom", "shop", "workshop", "kitchen"] {
         assert!(improved.contains(room), "research improves {room}");
     }
     // The passenger lounge is real now; the other placeholders stay planned.

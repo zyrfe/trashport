@@ -23,7 +23,8 @@
 //                  New stock arrives empty and orders itself a delivery.
 // tags:            what it counts as in a room (default none), such as
 //                  counter, cooker, shelf, table, seat, toilet, sink, cabinet,
-//                  locker, workbench, decor, sign, bin. Room types in
+//                  locker, workbench, decor, sign, bin, prep, fridge,
+//                  dishwasher. Room types in
 //                  rooms.ron require and reward objects by tag. A model's
 //                  `<tag>_N` sockets (seat_1, seat_2) count as that many places.
 // buildable:       whether players can place it (default true). Scenery a
@@ -220,6 +221,56 @@
             (good: "slurp_bowl", capacity: 24),
             (good: "mystery_stew", capacity: 16),
         ],
+    ),
+    // Kitchen equipment, for a Back Kitchen (rooms.ron). The fryer and
+    // the oven are cookers with their own menus.
+    (
+        id: "deep_fryer",
+        name: "Deep Fryer",
+        category: props,
+        footprint: (1, 1),
+        cost: 550,
+        tags: ["cooker"],
+        stocks: [
+            (good: "battered_moonfish", capacity: 18),
+            (good: "orbit_rings", capacity: 24),
+        ],
+    ),
+    (
+        id: "rock_oven",
+        name: "Rock Oven",
+        category: props,
+        footprint: (2, 1),
+        cost: 900,
+        tags: ["cooker"],
+        stocks: [
+            (good: "meteor_pizza", capacity: 16),
+            (good: "hull_pie", capacity: 16),
+        ],
+    ),
+    (
+        id: "cold_store",
+        name: "Cold Store",
+        category: props,
+        footprint: (2, 1),
+        cost: 480,
+        tags: ["fridge"],
+    ),
+    (
+        id: "prep_counter",
+        name: "Prep Counter",
+        category: props,
+        footprint: (2, 1),
+        cost: 180,
+        tags: ["prep"],
+    ),
+    (
+        id: "dishwasher",
+        name: "Dishwasher",
+        category: props,
+        footprint: (1, 1),
+        cost: 420,
+        tags: ["dishwasher"],
     ),
     (
         id: "shop_shelf",

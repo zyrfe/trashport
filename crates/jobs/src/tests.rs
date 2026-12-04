@@ -415,7 +415,7 @@ fn summary_counts_open_claimed_and_the_oldest() {
 }
 
 fn summary_of(app: &App, kind: JobKind) -> protocol::jobs::JobKindSummary {
-    *summary(app).kind(kind)
+    summary(app).kind(kind)
 }
 
 #[test]

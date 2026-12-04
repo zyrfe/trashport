@@ -4,8 +4,9 @@
 // name:          display name
 // kind:          Drink | Food | Fuel | Meal | Retail. Thirsty customers look
 //                for drinks, hungry ones for food; fuel is pumped into ships.
-//                Meals are cooked in a diner (stocked at cookers: the grill
-//                and the noodle counter) and cost more than cabinet food at a
+//                Meals are cooked in a diner or the back kitchen next to it
+//                (stocked at cookers: the grill, the noodle counter, the deep
+//                fryer and the rock oven) and cost more than cabinet food at a
 //                better margin. Retail is souvenirs, spare parts and tat,
 //                stocked on shop shelves and racks, for shoppers
 // unit:          what one unit is called
@@ -119,6 +120,47 @@
         fair_price: 58.00,
         default_price: 55.00,
         description: "Everything fried, including the plate.",
+    ),
+    // From the deep fryer and the rock oven, kitchen equipment.
+    (
+        id: "battered_moonfish",
+        name: "Battered Moonfish",
+        kind: Meal,
+        unit: "basket",
+        wholesale: 10.00,
+        fair_price: 40.00,
+        default_price: 38.00,
+        description: "It swam in a crater lake. Now it swims in batter.",
+    ),
+    (
+        id: "orbit_rings",
+        name: "Orbit Rings",
+        kind: Meal,
+        unit: "basket",
+        wholesale: 6.00,
+        fair_price: 26.00,
+        default_price: 25.00,
+        description: "Rings of something, fried until they achieve a stable orbit.",
+    ),
+    (
+        id: "meteor_pizza",
+        name: "Meteor Pizza",
+        kind: Meal,
+        unit: "pizza",
+        wholesale: 13.00,
+        fair_price: 52.00,
+        default_price: 49.00,
+        description: "Baked on a slab of genuine space rock. Do not eat the slab.",
+    ),
+    (
+        id: "hull_pie",
+        name: "Hull Pie",
+        kind: Meal,
+        unit: "pie",
+        wholesale: 9.00,
+        fair_price: 36.00,
+        default_price: 34.00,
+        description: "Pastry thick enough to survive re-entry. The filling did not.",
     ),
     // -- Retail: souvenirs, spare parts and novelty tat, for shoppers.
     (

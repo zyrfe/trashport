@@ -59,7 +59,7 @@ Recommended model: free-form walls and doors, with rooms designated afterwards, 
 - **Zones** are painted on top: public, staff only, secure, quarantine. Doors enforce them.
 - **Utilities** run on a separate layer under the floor: power, water, drains, ventilation. Ventilation matters later because it connects volumes.
 - **Outdoors** is part of the base: landing pads, aprons, roads, fences. Dust comes in through open doors.
-- Placement is instant and costs money. No construction workers in the first cut. This also keeps building workable in multiplayer, where there is no pause.
+- Placement lays out a blueprint and costs money when ordered. Technicians build it, as Prison Architect's workers do: floors, walls and objects go up, and bulldozed things come down, as a technician gets to them. Building rules treat planned work as already built, so the player can lay out a whole building at once, and a blueprint can be called off for a full refund before it is built. Multiplayer has no pause, so hiring enough technicians is how a port builds faster.
 
 **The site is chosen as a map type** when a game is created. The map type sets:
 
@@ -85,7 +85,7 @@ Later: lifts, basements, atria, ventilation, prefab modules, conveyors and bagga
 | Role | Does |
 |---|---|
 | Janitor | Cleans grime, empties bins |
-| Technician | Repairs wear, fixes breakdowns, maintains utilities |
+| Technician | Builds, repairs wear, fixes breakdowns, maintains utilities |
 | Dock hand | Unloads ships, moves cargo and baggage |
 | Clerk | Runs shops, food counters, check-in desks |
 | Customs officer | Inspects passengers and cargo |
@@ -110,7 +110,7 @@ A **species** is a data file that sets:
 
 - Size, including how many tiles it occupies. The giant amphibian is a patron with a very large footprint.
 - Needs and how fast they decay: hunger, thirst, toilet, rest, boredom, patience.
-- Diet and which facilities it can use.
+- Food preferences, with strong species biases and individual exceptions; actual dietary safety and facility compatibility are separate rules (section 4.3.1).
 - Mess profile: what it leaves on the tiles it walks over.
 - Temperament and which other species it fights with.
 - Curiosity: how likely it is to do something fatal on its own, such as licking a spill, walking behind a running engine, or eating another species' food.
@@ -120,6 +120,73 @@ Each patron runs a simple plan: get processed, satisfy needs while waiting, reac
 
 First cut: three species, five needs, arrive–eat–toilet–depart.
 Later: full processing chain, species conflicts, undesirables, VIP demands, groups and families.
+
+### 4.3.1 Species and food cultures — first pass
+
+Working world design, 2026-12-04. These names and preferences are proposals, not implemented simulation rules. The six existing patron models establish the initial roster. Keep their current internal ids so saves and model references remain stable; the names below are proposed display names. Body shape gives us a starting point for food texture and serving customs, not a compulsory personality, profession or diet.
+
+| Working species name | Existing model / id | Silhouette and starting identity | Strong food biases | Usually less interested in |
+|---|---|---|---|---|
+| **Vellin** | `axolotl` | Pink, external gill fronds, delicate limbs. Descendants of shallow-water lagoon dwellers; food often arrives suspended in something clear and shimmering. | Cool, wet, translucent foods; delicate sweetness; small swimming morsels; soft gels. | Dry crumbs, heavy smoke, aggressively bitter crusts. |
+| **Boggart** | `toad` | Broad green amphibian with a heavy belly and low stance. Reed-bed cooking favours rich sediment, soft prey and long fermentation. | Wriggling bites, earthy flavours, sour ferments, thick swamp broths. | Very sweet drinks and bland, sterile nutrient blocks. |
+| **Korrun** | `bruiser` | Blue-grey, horned, huge shoulders and forearms. Dense upland tubers and mineral-rich foods inspired a cuisine of compression, cracking and slow heat. | Dense extruded meals, mineral crunch, toasted crusts, substantial portions. | Airy foams and tiny decorative servings. A love of delicate sweets is a useful individual exception. |
+| **Pelagi** | `octopod` | Purple tentacles and a clear fluid helmet. Pelagic ancestry; a meal can be a little circulating ecosystem, sampled with several arms. | Saline broths, swimming food, slippery ribbons, gently electrically tingling gels. | Dry powders, sticky dough and food that sheds grit into the helmet. |
+| **Serrik** | `lizard` | Tall green reptile, narrow muzzle, crest and long tail. Sun-warmed rock basins suggest hot surfaces, sharp aromatics and quick bites. | Hot food, brittle shells, sizzling oils, spicy or resinous flavours. | Cold bland gels and watery sweetness. |
+| **Murrik** | `shaggy` | Small, densely furred, cream-coloured and nearly hidden behind its coat. Cool upland fungal forests suggest warm cultures, buried roots and fragrant food. | Warm fungal ferments, earthy sweetness, chewy strands, foods held together in a casing. | Thin brine and loose sticky syrup that gets into the fur. |
+
+These are broad culinary traditions. A Vellin raised on a Korrun freighter might adore hot mineral biscuits. A Pelagi can order pizza with a hydration dip. Species do not determine occupation, intelligence or temperament. Each should have fancy restaurants, convenience food, regional disagreements and people who cannot cook.
+
+The existing **scuttler** is a pest, not a seventh patron species. Give it opportunistic tastes for leaking nutrient paste, ferment cultures and escaped food. The giant amphibian in the concept art remains an unresolved visitor design; do not silently make it an oversized Boggart or invent a new ordinary patron model for it yet.
+
+#### Food should look like it belongs somewhere else
+
+A dish needs an appealing colour, texture or aroma as well as its joke. We want jade broth, iridescent skins, coppery crusts and warm violet steam. Not every meal is brown sludge with a suspicious name. Food can move because it is alive, because the bowl circulates it, or because the gel responds to heat; distinguish these in the description. Food organisms are ordinary nonsapient food species, never miniature patrons.
+
+Draw from the breadth of science-fiction food: squeeze-tube space rations and meal pills; industrial vats and algae farms; shipboard recyclers and protein synthesizers; replicator convenience; bustling alien cantinas; aquatic habitats; generation-ship sourdough cultures; and luxurious meals made possible by unfamiliar physics. Use these as ingredients for original dishes. The port should contain both a battered ration dispenser and someone serving a cherished family recipe from a bucket.
+
+| Dish / drink | What arrives and what it does | Strongest likely audience | Suggested service |
+|---|---|---|---|
+| **Ribbon Lunch** | A striped spiral of warm lentil-algae protein extrudes from a metal tube. Twist the collar for toasted mushroom, pepper or mineral-salt layers. The last squeeze makes a flower. | Korrun; Murrik for the mushroom version | Snack cabinet squeeze pouch; later a heated extruder |
+| **Pocket Orchard** | A translucent tube of cool green gel. Squeezing it releases little fruit pearls which bloom into edible fronds on the tongue. | Vellin | Chilled snack cabinet |
+| **Slurp Shoal** | Tiny silver noodle-eels circle through jade broth. Tap the bowl and they gather beneath the spoon. The aromatic broth is as prized as the shoal. | Pelagi, Vellin; Boggarts want the sour broth | Noodle counter; later an aerated serving bowl |
+| **Grub Roll** | A warm split sponge-bun with a gently wriggling saffron grub and sharp reed pickle. A snug paper cuff keeps the filling from backing out. | Boggart, Serrik | Existing cabinet food, retaining `grub_roll` |
+| **Void Noodles** | Violet ribbons wound into a cup. Add broth and the compressed coils unfold far beyond their apparent volume; toasted seeds give them a nutty finish. | Pelagi, Murrik | Existing cabinet food, retaining `void_noodles` |
+| **Crater Chips** | Thin sheets of edible mineral-starch, blistered into tiny craters and dusted with smoked salts. They ring like crockery when poured out. | Korrun, Serrik | Existing cabinet food, retaining `crater_chips` |
+| **Reactor Honeycomb** | Amber protein foam baked into a dense lattice, filled with hot savoury oil. Crack a cell and a little chimney of fragrant steam escapes. | Korrun, Serrik | Rock oven |
+| **Singing Pickles** | Fermented reed pods in purple brine. Escaping gas whistles through the stems when the jar opens. Connoisseurs argue about the chord. | Boggart, Murrik | Chilled snack cabinet or diner side |
+| **Motherpot** | Thick mushroom-and-root stew inoculated from a ship's ancestral starter. A pale edible skin slowly closes over each spoonful. Served with a pedigree on the lid. | Murrik, Boggart | Proposed identity for `mystery_stew` |
+| **Sunspit Skewers** | Hollow seed shells filled with pepper resin and vat-grown protein. They pop in sequence on a hot stone, releasing citrus smoke. | Serrik, Korrun | Grill |
+| **Static Custard** | Pale blue saline gel with tiny edible electrocyte beads. A spoonful gives a pleasant tongue tingle and makes nearby frills briefly stand up. | Pelagi; adventurous Vellin | Chilled dessert; intensity is a recipe option |
+| **Cloud Dumplings** | Warm fungal parcels with an inflated starch membrane. They bob above the plate in its warm air plume until punctured with a fork. | Murrik, Vellin | Noodle counter / steamer |
+| **Emergency Banquet No. 6** | A dull ration wafer expands in hot water into six colourful savoury lobes. Spacer comfort food; the sauce sachet remains impossible to open. | Korrun, Murrik; nostalgic travellers of any species | Cheap snack cabinet food |
+| **Orbit Rings** | Crisp rings of buoyant pond tuber turn slowly on little rising bubbles of fragrant oil. The basket has a retaining mesh. | Serrik, Boggart | Existing deep-fryer meal, retaining `orbit_rings` |
+| **Meteor Pizza** | A blistered mineral-flour base, fungal cheese and tiny savoury gel domes. The toppings burst in a succession of different flavours. | Korrun, Murrik; spicy variants for Serrik | Existing rock-oven meal, retaining `meteor_pizza` |
+| **Sludge Fizz** | Moss-green fermented reed soda with a bright citrus head. The sediment climbs into the bubbles, then falls like rain. | Boggart, Murrik | Existing drink, retaining `sludge_fizz` |
+| **Nebula Nectar** | An opalescent floral drink whose suspended fruit oils form slowly turning coloured clouds. Sweet, cool and faintly luminous. | Vellin | Existing drink, retaining `nebula_nectar` |
+| **Brine Shake** | Chilled savoury kelp cream with buoyant green pearls. Roll the cup to mix the salinity layers; regulars order a particular tide. | Pelagi, Vellin | Existing drink, retaining `brine_shake` |
+
+Other existing goods can stay on the menu while this develops. A recognisable burger or pie is useful beside a swimming bowl: the familiar form makes the unfamiliar filling readable. Regional recipes should share kitchens and ingredients where possible. A new cuisine should not require a whole new room.
+
+#### Preferences are a pull, not a prohibition
+
+Proposed implementation, to tune once it is playable:
+
+- Give foods descriptive preference tags: `wet`, `dry`, `hot`, `cool`, `swimming`, `wriggling`, `extruded`, `crunchy`, `dense`, `chewy`, `fermented`, `fungal`, `mineral`, `saline`, `sweet`, `spicy`, `smoky`. These describe the served food; one dish can have several. Temperature here is a recipe tag, not a new thermal simulation.
+- Give each species a small set of positive and negative weights for those tags. Start with +2 for a strong attraction and −1 for a mild aversion; unlisted tags are neutral. Cap the combined preference contribution so adding tags cannot make one dish universally unbeatable. A low score never makes edible food unavailable.
+- On arrival, give each individual a stable favourite and aversion which can strengthen or reverse the species tendency. Keep them for that visit and through save/load. Do not reroll at every counter. Later, background and traits can explain them.
+- Choose among reachable, stocked, affordable options using taste alongside travel distance, queue length, price, hunger and time before departure. Taste should matter at both venue selection and dish selection. Increasing urgency reduces its influence: a hungry Pelagi can buy a dry ration before boarding.
+- Favourites improve meal satisfaction; an unfavoured meal still relieves hunger. No automatic illness or refusal for disliking a flavour. Actual toxins, allergens, atmosphere and incompatible feeding equipment need separate explicit rules if introduced later.
+- Show the player a few readable preferences: “Usually likes: swimming food, brine. Personal favourite: Meteor Pizza.” A decision thought might be “Worth the queue for proper brine” or “Not my favourite. Still lunch.” Avoid presenting the species tendency as “only eats”.
+
+The first balancing check is a mixed passenger arrival offered wet, dense and fermented foods at comparable prices and distances. Each should attract a different mix of patrons, with visible exceptions. A second check offers only a neutral affordable snack: everyone who can ordinarily eat it must still be able to buy it. A third makes the favourite expensive, sold out or too far away before departure: preferences must allow a practical fallback.
+
+#### Port consequences and staging
+
+Start with names, descriptions, food tags and purchase preferences using the existing cabinet and kitchen models. Tube extrusion, swimming-bowl animations, escaped ingredients and specialised appliances can follow; they are not prerequisites for the food-choice model.
+
+Later, food service gives us specific management problems: a blocked extruder spits a rosette onto the ceiling; an aerator stops and a Slurp Shoal huddles sulkily at one side of the bowl; ferment jars whistle in the quiet lounge; escaping noodle-eels seek the nearest drain. Equipment failures create maintenance or cleaning work. Normal unfamiliar food is not automatically contamination.
+
+Keep a few affordable crossover dishes on every early menu. More varied traffic makes a varied menu valuable, but the player should learn that by watching queues and reading preferences, not by discovering that an entire shipload is forbidden to eat anything.
 
 ### 4.4 Pests and infestations
 
@@ -391,6 +458,7 @@ The port grows by blocking out bays and furnishing them, as Two Point Museum doe
 
 - **A room is designated floor, not a walled box.** The player drags out an area, picks a type, and furnishes it. Bays are often open-fronted, so walls are the player's choice. Only some types, such as restrooms, must be enclosed with an entrance.
 - **Room types are data**: shop, diner, snack bar, restroom, staff room, lounge, workshop. Each lists a minimum size, required objects by tag (a counter, a cooker, tables), optional objects that improve it, the customer needs it serves, and the staff it needs.
+- **A diner can have a back kitchen.** A kitchen is a staff-only room that cooks for the diner it opens onto, through open floor or a doorway. The diner then needs no cooker of its own, only a counter and tables. Cooks work in the kitchen and come through to the counter when no clerk is on duty. The kitchen's cookers (grill, noodle counter, deep fryer, rock oven) set the menu. Its fridges, prep counters and dishwasher make it better, and a better kitchen cooks faster. Takings go to the diner's books; the kitchen's books carry its cooks' wages. The Waystation opens kitchens.
 - **The game says what is missing.** Each room shows a checklist: too small, missing two tables, needs a wall on one side, no way in, no staff assigned. A room that meets its list is working.
 - **Loose objects still work.** A drinks fridge standing alone on the apron sells drinks. Rooms are how the port scales up, not a requirement.
 - **Rooms earn as units.** A working diner has a counter where customers order, a cook, tables where they sit, and its own income and running costs. The player compares bays, not individual fridges.

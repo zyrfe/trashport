@@ -17,7 +17,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use bevy::prelude::*;
-use build::{BuildContext, BuildRejection, ObjectIndex, Target};
+use build::{Blueprints, BuildContext, BuildRejection, ObjectIndex, Target};
 use camera::{CursorOnPlane, PointerOverUi};
 use grid::Grid;
 use protocol::build::{BuildCommand, FloorId, WallId};
@@ -182,6 +182,8 @@ pub fn known_rooms<'a>(
 /// Everything judging a room gesture reads.
 pub struct RoomScene<'a> {
     pub grid: &'a Grid,
+    /// Blueprints, so planned work counts as built, as on the server.
+    pub plans: Option<&'a Blueprints>,
     pub site: &'a Site,
     pub data: &'a GameData,
     pub map: &'a RoomMap,
@@ -340,6 +342,7 @@ pub fn judge(
             mark_tiles(scene, rect, None, &mut preview);
             let ctx = RoomContext {
                 grid: scene.grid,
+                plans: scene.plans,
                 site: scene.site,
                 data: scene.data,
                 map: scene.map,
@@ -466,6 +469,7 @@ fn judge_bay(
         site: scene.site,
         data: scene.data,
         objects: scene.objects,
+        plans: scene.plans,
     };
     let mut floor_cost = 0;
     let mut wall_cost = 0;
@@ -622,7 +626,7 @@ fn mark_tiles(scene: &RoomScene, rect: TileRect, joining: Option<RoomId>, previe
     for tile in rect.tiles() {
         let mark = if joining.is_some() && scene.map.at(tile) == joining {
             TileMark::Unchanged
-        } else if rooms::check_tile(scene.grid, scene.site, scene.map, tile, joining).is_ok() {
+        } else if rooms::check_tile(scene.grid, scene.plans, scene.site, scene.map, tile, joining).is_ok() {
             TileMark::Valid
         } else {
             TileMark::Invalid
@@ -633,7 +637,7 @@ fn mark_tiles(scene: &RoomScene, rect: TileRect, joining: Option<RoomId>, previe
 
 /// Why one tile cannot join, naming the room in the way.
 fn tile_reason(scene: &RoomScene, tile: TilePos, joining: Option<RoomId>) -> String {
-    match rooms::check_tile(scene.grid, scene.site, scene.map, tile, joining) {
+    match rooms::check_tile(scene.grid, scene.plans, scene.site, scene.map, tile, joining) {
         Ok(()) => String::new(),
         Err(rooms::RoomRejection::Overlaps(_)) => match scene.map.at(tile) {
             Some(other) => format!("Overlaps {}", scene.name(other)),
@@ -677,6 +681,7 @@ pub struct RoomWorld<'w, 's> {
     pub map: Res<'w, RoomMap>,
     pub rooms: Res<'w, Rooms>,
     pub objects: Res<'w, ObjectIndex>,
+    pub plans: Res<'w, Blueprints>,
     pub known: Query<'w, 's, (Entity, &'static Room, &'static RoomShape, Option<&'static RoomStats>)>,
 }
 
@@ -711,6 +716,7 @@ pub(crate) fn update_room_gesture(
         map,
         rooms: server_rooms,
         objects,
+        plans,
         known: rooms,
     } = world;
     let (Some(site), Some(point)) = (site, cursor.point) else {
@@ -734,6 +740,7 @@ pub(crate) fn update_room_gesture(
     let known = known_rooms(rooms.iter());
     let scene = RoomScene {
         grid: &grid,
+        plans: Some(&plans),
         site: &site,
         data: &data,
         map: &map,
@@ -792,6 +799,7 @@ pub(crate) fn update_room_gesture(
 pub(crate) fn send_pending_rooms(
     time: Res<Time<Real>>,
     grid: Res<Grid>,
+    plans: Res<Blueprints>,
     mut pending: ResMut<PendingRooms>,
     mut send: MessageWriter<RoomCommand>,
 ) {
@@ -800,7 +808,11 @@ pub(crate) fn send_pending_rooms(
     }
     let now = time.elapsed_secs();
     pending.0.retain(|room| {
-        let floored = room.rect.tiles().all(|tile| grid.has_floor(tile));
+        // Planned floor will do: rooms can be designated on blueprints.
+        let floored = room
+            .rect
+            .tiles()
+            .all(|tile| rooms::floored(&grid, Some(&plans), tile));
         if floored || now - room.queued_at > PENDING_TIMEOUT {
             send.write(room.command.clone());
             false

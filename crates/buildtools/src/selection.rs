@@ -100,20 +100,6 @@ pub(crate) fn click_to_select(
     selection.set_if_neq(Selection { entity: hit });
 }
 
-/// Esc clears the selection before it does anything else; see `tool_hotkeys`.
-pub(crate) fn escape_clears_selection(
-    keys: &ButtonInput<KeyCode>,
-    gesture: &Gesture,
-    selection: &mut Selection,
-) -> bool {
-    if keys.just_pressed(KeyCode::Escape) && *gesture == Gesture::Idle && selection.entity.is_some()
-    {
-        selection.entity = None;
-        return true;
-    }
-    false
-}
-
 /// Forgets a selected entity that has gone (a ship that left), and clears
 /// the selection when a building tool is picked, unless it is a room.
 pub(crate) fn drop_stale_selection(

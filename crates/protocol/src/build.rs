@@ -81,6 +81,69 @@ impl BuildCommand {
     }
 }
 
+/// Work the player has laid out and paid for, waiting for a technician to
+/// carry it out. Spawned by the server with `Replicated` when construction
+/// is staffed (`build::Construction::Staffed`); the `construction` crate
+/// posts a build job for it once it can be done and applies it when the job
+/// is finished.
+///
+/// Building rules treat the world as it will be once every blueprint is
+/// done, so new work fits around planned work. A floor tile, a wall edge and
+/// an object are one blueprint each.
+///
+/// Immutable, like [`PlacedObject`].
+#[derive(Component, Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[component(immutable)]
+pub struct Blueprint {
+    pub work: BlueprintWork,
+    /// Credits paid for it, all given back if it is called off before it is
+    /// built. Taking things down is paid for (refunded) when ordered, and
+    /// costs nothing here.
+    pub cost: i64,
+    /// Who laid it out, if a player did.
+    pub owner: Option<PlayerId>,
+}
+
+/// What a [`Blueprint`] does once built.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub enum BlueprintWork {
+    /// Lay `floor` on `tile`, or take the floor up when `floor` is none.
+    Floor { tile: TilePos, floor: FloorId },
+    /// Raise `wall` on `edge`, or take the wall down when `wall` is none.
+    Wall { edge: Edge, wall: WallId },
+    /// Put an object together. Stairs cut their stairwell, the `cut` tiles
+    /// on the level above, as they are built.
+    Object {
+        object: PlacedObject,
+        cut: Vec<TilePos>,
+    },
+    /// Take apart the object standing as `object` does.
+    Demolish { object: PlacedObject },
+}
+
+impl BlueprintWork {
+    /// The level the work is on.
+    pub fn level(&self) -> Level {
+        match self {
+            BlueprintWork::Floor { tile, .. } => tile.level,
+            BlueprintWork::Wall { edge, .. } => edge.level,
+            BlueprintWork::Object { object, .. } | BlueprintWork::Demolish { object } => {
+                object.origin.level
+            }
+        }
+    }
+
+    /// Whether the work takes something away rather than adding it.
+    pub fn is_removal(&self) -> bool {
+        match self {
+            BlueprintWork::Floor { floor, .. } => floor.is_none(),
+            BlueprintWork::Wall { wall, .. } => wall.is_none(),
+            BlueprintWork::Object { .. } => false,
+            BlueprintWork::Demolish { .. } => true,
+        }
+    }
+}
+
 /// An object standing on the grid. Spawned by the server with `Replicated`.
 ///
 /// Immutable: to change an object, remove it and place a new one. Replicon

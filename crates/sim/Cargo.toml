@@ -17,6 +17,7 @@ build.workspace = true
 nav.workspace = true
 fields.workspace = true
 jobs.workspace = true
+construction.workspace = true
 grime.workspace = true
 wear.workspace = true
 pests.workspace = true

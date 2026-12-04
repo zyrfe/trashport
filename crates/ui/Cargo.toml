@@ -12,10 +12,12 @@ protocol.workspace = true
 net.workspace = true
 camera.workspace = true
 buildtools.workspace = true
+build.workspace = true
 view.workspace = true
 bevy = { workspace = true, features = ["3d", "ui", "jpeg", "system_font_discovery", "system_clipboard"] }
 save.workspace = true
 bevy_replicon.workspace = true
+sound.workspace = true
 
 [dev-dependencies]
 content.workspace = true

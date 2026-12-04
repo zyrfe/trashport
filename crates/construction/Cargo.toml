@@ -1,0 +1,26 @@
+[package]
+name = "construction"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+protocol.workspace = true
+net.workspace = true
+clock.workspace = true
+grid.workspace = true
+build.workspace = true
+nav.workspace = true
+jobs.workspace = true
+bevy.workspace = true
+bevy_replicon.workspace = true
+serde.workspace = true
+save.workspace = true
+
+
+[dev-dependencies]
+content.workspace = true
+ron.workspace = true

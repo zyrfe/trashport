@@ -134,7 +134,7 @@ fn publish_summary(board: Res<JobBoard>, summary: Option<ResMut<JobSummary>>) {
         return;
     };
     let next = JobSummary {
-        kinds: JobKind::ALL.map(|kind| board.kind_summary(kind)),
+        kinds: JobKind::ALL.map(|kind| board.kind_summary(kind)).to_vec(),
         done: board.done(),
     };
     summary.set_if_neq(next);

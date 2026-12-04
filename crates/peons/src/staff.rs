@@ -5,7 +5,11 @@
 //! A [`StaffCommand::Hire`] pays the role's `hire_fee` from `staff.ron` and
 //! brings a new staff member in at a staff locker if there is one, or else
 //! at the edge of the site nearest the first building, from where they walk
-//! in. Wages are worked out at every day rollover, pro rata for the part of
+//! in. A [`StaffCommand::HireAt`] pays the same fee and sets them down on the
+//! tile the player dropped them on, facing the default camera; the tile must
+//! be on the site, walkable and joined to the outdoors ([`drop_spot`]).
+//! [`StaffCommand::Move`] picks a staff member up and sets them down on such
+//! a tile: they drop their job back on the board and decide afresh. Wages are worked out at every day rollover, pro rata for the part of
 //! the day they were employed, and paid from the wallet in hiring order
 //! before the ledger turns its page, so they land on the day worked.
 //! Whoever the wallet cannot cover is unpaid: they drop their job and stand
@@ -250,6 +254,31 @@ fn exit_spot(world: &Surroundings, from: Vec3) -> Option<Pose> {
 // ---------------------------------------------------------------------------
 // Commands
 
+/// Which way a staff member set down by the player faces: towards where the
+/// camera starts, so they look out of the screen.
+pub const DROP_YAW: f32 = std::f32::consts::FRAC_PI_4;
+
+/// Where a staff member set down on `tile` by the player stands, or why
+/// they cannot: the tile must be on the site, walkable, and joined to the
+/// outdoors, so nobody is dropped inside a wall, an object or a room with
+/// no way out.
+pub fn drop_spot(world: &Surroundings, tile: TilePos) -> Result<Pose, String> {
+    if world.site.is_some_and(|site| !site.contains(tile)) {
+        return Err("That spot is off the site".to_owned());
+    }
+    if !world.nav.is_walkable(tile) {
+        return Err("Staff can't stand there".to_owned());
+    }
+    if !world.nav.reaches_outdoors(tile) {
+        return Err("That spot is shut off from the rest of the port".to_owned());
+    }
+    let centre = tile.center();
+    Ok(Pose::new(
+        Vec3::new(centre.x, world.surface_y(tile), centre.z),
+        DROP_YAW,
+    ))
+}
+
 pub(crate) fn receive_staff_commands(
     mut received: MessageReader<FromClient<StaffCommand>>,
     clock: Res<GameClock>,
@@ -258,12 +287,20 @@ pub(crate) fn receive_staff_commands(
     metas: Res<ModelMetas>,
     site: Option<Res<Site>>,
     data: Res<GameData>,
-    mut till: Till,
+    (mut till, mut board): (Till, ResMut<JobBoard>),
     mut payroll: ResMut<Payroll>,
     mut rng: ResMut<StaffRng>,
     mut serials: ResMut<crate::PeonSerials>,
     rooms: Option<Res<Rooms>>,
-    mut staff: Query<(&mut Staff, &mut Brain)>,
+    mut staff: Query<(
+        Entity,
+        &Peon,
+        &mut Staff,
+        &mut Brain,
+        &mut Walker,
+        &mut PeonMotion,
+        &mut Worker,
+    )>,
     mut rejections: MessageWriter<ToClients<CommandRejected>>,
     mut commands: Commands,
 ) {
@@ -272,14 +309,27 @@ pub(crate) fn receive_staff_commands(
         .read()
         .map(|m| (m.client_id, m.message.clone()))
         .collect();
+    let broken = std::collections::HashSet::new();
+    let mut world = Surroundings::new(now, &nav, &index, &metas, &data, &broken);
+    world.site = site.as_deref();
     for (client_id, message) in messages {
         let result = match message {
-            StaffCommand::Hire { role } => {
-                let broken = std::collections::HashSet::new();
-                let mut world = Surroundings::new(now, &nav, &index, &metas, &data, &broken);
-                world.site = site.as_deref();
+            StaffCommand::Hire { role } => hire(
+                role,
+                None,
+                now,
+                clock.day(),
+                &world,
+                &mut till,
+                &mut payroll,
+                &mut rng.0,
+                serials.take_next(),
+                &mut commands,
+            ),
+            StaffCommand::HireAt { role, tile } => drop_spot(&world, tile).and_then(|at| {
                 hire(
                     role,
+                    Some(at),
                     now,
                     clock.day(),
                     &world,
@@ -289,13 +339,36 @@ pub(crate) fn receive_staff_commands(
                     serials.take_next(),
                     &mut commands,
                 )
+            }),
+            StaffCommand::Move { staff: id, tile } => {
+                match staff.iter_mut().find(|(_, _, staff, ..)| staff.id == id) {
+                    None => Err("No such staff member".to_owned()),
+                    Some((_, peon, member, ..)) if member.fired => {
+                        Err(format!("{} has been let go and is leaving", peon.name))
+                    }
+                    Some((entity, _, mut member, mut brain, mut walker, mut motion, mut worker)) => {
+                        drop_spot(&world, tile).map(|at| {
+                            drop_job(entity, &mut member, &mut worker, &mut board);
+                            member.arrival = None;
+                            member.work_carry = 0.0;
+                            walker.stop();
+                            motion.pos = at.pos;
+                            motion.heading = at.yaw;
+                            motion.moving = false;
+                            brain.stumble_until = 0;
+                            brain.last_tile = None;
+                            brain.set_task(Task::Think, now);
+                            worker.tile = tile;
+                        })
+                    }
+                }
             }
             StaffCommand::Fire { staff: id } => {
                 match staff
                     .iter_mut()
-                    .find(|(staff, _)| staff.id == id && !staff.fired)
+                    .find(|(_, _, staff, ..)| staff.id == id && !staff.fired)
                 {
-                    Some((mut member, mut brain)) => {
+                    Some((_, _, mut member, mut brain, ..)) => {
                         let earned = member.earned(now);
                         member.owed += earned;
                         member.accrued_to = now;
@@ -315,9 +388,9 @@ pub(crate) fn receive_staff_commands(
             StaffCommand::Assign { staff: id, room } => {
                 match staff
                     .iter_mut()
-                    .find(|(staff, _)| staff.id == id && !staff.fired)
+                    .find(|(_, _, staff, ..)| staff.id == id && !staff.fired)
                 {
-                    Some((mut member, mut brain)) => {
+                    Some((_, _, mut member, mut brain, ..)) => {
                         let record = rooms.as_deref().and_then(|rooms| rooms.get(room));
                         match record {
                             _ if !member.role.works_in_rooms() => Err(format!(
@@ -350,9 +423,9 @@ pub(crate) fn receive_staff_commands(
             StaffCommand::Unassign { staff: id } => {
                 match staff
                     .iter_mut()
-                    .find(|(staff, _)| staff.id == id && !staff.fired)
+                    .find(|(_, _, staff, ..)| staff.id == id && !staff.fired)
                 {
-                    Some((mut member, mut brain)) => {
+                    Some((_, _, mut member, mut brain, ..)) => {
                         if !member.role.works_in_rooms() {
                             Err(format!(
                                 "A {} has no room to leave",
@@ -378,9 +451,12 @@ pub(crate) fn receive_staff_commands(
     }
 }
 
-/// Hires one staff member of `role`: charges the fee and spawns them.
+/// Hires one staff member of `role`: charges the fee and spawns them,
+/// standing at `placed` if the player set them down, else arriving at a
+/// locker or the site edge ([`arrival`]).
 fn hire(
     role: StaffRole,
+    placed: Option<Pose>,
     now: u64,
     day: u64,
     world: &Surroundings,
@@ -408,7 +484,10 @@ fn hire(
     let speed = species.map_or(1.2, |s| s.walk_speed);
     let species_id = species.map_or_else(|| "unknown".to_owned(), |s| s.id.clone());
     let name = peon_name(rng, species);
-    let (start, walk_in) = arrival(world, id);
+    let (start, walk_in) = match placed {
+        Some(at) => (at, None),
+        None => arrival(world, id),
+    };
     let tile = world
         .walkable_near(start.pos)
         .unwrap_or_else(|| world.tile_at(start.pos));
@@ -432,7 +511,13 @@ fn hire(
         break_rate: 1.0,
         work_carry: 0.0,
     };
-    let member = member_of(&staff, StaffState::Arriving);
+    // Set down by the player, they are already where they are going.
+    let state = if placed.is_some() {
+        StaffState::Idle
+    } else {
+        StaffState::Arriving
+    };
+    let member = member_of(&staff, state);
     info!("hired {} {name} ({})", role.label(), id.0);
     commands.spawn((
         Peon {

@@ -1084,6 +1084,7 @@ fn send_guide_fixes(
                                 economy.write(EconomyCommand::RestockNow {
                                     object: object.origin,
                                     slot,
+                                    units: None,
                                 });
                             }
                             ("drinks", Some(GoodKind::Drink)) => {

@@ -13,3 +13,4 @@ view.workspace = true
 buildtools.workspace = true
 ui.workspace = true
 bevy = { workspace = true, features = ["3d", "ui", "jpeg"] }
+sound.workspace = true

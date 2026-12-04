@@ -113,6 +113,8 @@ pub(crate) fn rooms_list_panel() -> impl Bundle {
                 Node {
                     display: Display::Grid,
                     grid_template_columns: columns(),
+                    grid_auto_rows: vec![GridTrack::min_content()],
+                    flex_shrink: 0.0,
                     row_gap: px(4),
                     column_gap: px(8),
                     ..default()
@@ -314,7 +316,11 @@ pub(crate) fn update_rooms_list(
                 bevy::picking::hover::Hovered::default(),
                 Styled::default(),
                 Node {
-                    justify_content: JustifyContent::FlexStart,
+                    // Measure wrapped names within their column so the grid
+                    // row grows to contain every line, including its padding.
+                    display: Display::Grid,
+                    grid_template_columns: vec![GridTrack::px(12.0), GridTrack::flex(1.0)],
+                    min_width: px(0),
                     align_items: AlignItems::Center,
                     column_gap: px(8),
                     padding: UiRect::axes(px(6), px(3)),
@@ -335,6 +341,10 @@ pub(crate) fn update_rooms_list(
                         Pickable::IGNORE,
                     ),
                     (
+                        Node {
+                            min_width: px(0),
+                            ..default()
+                        },
                         Text::new(line.name.clone()),
                         font(BODY - 1.5, 700),
                         TextColor(TEXT),

@@ -1,7 +1,9 @@
 //! The staff panel, opened from the HUD: hire a janitor, technician, clerk
 //! or cook (fee and daily wage shown, greyed out when the wallet cannot
-//! cover the fee), the roster with each member's role, name, state, job and
-//! room, a fire button that asks inline before sending, the total daily
+//! cover the fee; a Hire card closes the panel and puts the new hire on the
+//! cursor to be set down in the world, see `buildtools::carry`), the roster
+//! with each member's role, name, state, job and room, a fire button that
+//! asks inline before sending, the total daily
 //! wages, and the job board at a glance with a warning when work piles up.
 //!
 //! The layout is built once; roster rows are rebuilt only when someone joins
@@ -14,7 +16,7 @@ use protocol::clock::{GameClock, TICKS_PER_DAY};
 use protocol::defs::GameData;
 use protocol::economy::Wallet;
 use protocol::jobs::{JobKind, JobSummary, StaffRole};
-use protocol::peons::{StaffCommand, StaffId, StaffRoster, StaffState};
+use protocol::peons::{StaffCommand, StaffId, StaffMember, StaffRoster, StaffState};
 
 use crate::style::*;
 
@@ -44,6 +46,10 @@ pub struct FireYes(pub StaffId);
 /// Cancels firing.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FireNo;
+/// Picks up the selected staff member, to set them down somewhere else.
+/// Shown in the inspector for staff.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PickUpButton;
 
 /// A text in the staff panel refreshed every frame.
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
@@ -310,6 +316,7 @@ pub(crate) fn staff_panel() -> impl Bundle {
             job_row(JobKind::EmptyBin),
             job_row(JobKind::Repair),
             job_row(JobKind::ClearNest),
+            job_row(JobKind::Build),
             field(StaffText::JobWarning, SMALL + 0.5, 700, MUTED),
         ],
     )
@@ -322,6 +329,10 @@ pub(crate) fn on_staff_activate(
     yes: Query<&FireYes>,
     no: Query<(), With<FireNo>>,
     closes: Query<(), With<CloseStaff>>,
+    pick_ups: Query<(), With<PickUpButton>>,
+    selection: Option<Res<buildtools::Selection>>,
+    members: Query<&StaffMember>,
+    mut carry: Option<ResMut<buildtools::Carry>>,
     mut state: ResMut<StaffPanelState>,
     mut send: MessageWriter<StaffCommand>,
 ) {
@@ -329,7 +340,21 @@ pub(crate) fn on_staff_activate(
     if let Ok((HireButton(role), style)) = hires.get(entity)
         && !style.disabled
     {
-        send.write(StaffCommand::Hire { role: *role });
+        // The new hire goes on the cursor, and the panel out of the way so
+        // the world can be clicked. The fee is paid when they are set down.
+        if let Some(carry) = carry.as_deref_mut() {
+            carry.hire(*role);
+        }
+        state.open = false;
+        state.confirm_fire = None;
+    }
+    if pick_ups.contains(entity)
+        && let Some(peon) = selection.and_then(|s| s.entity)
+        && let Ok(member) = members.get(peon)
+        && member.state != StaffState::Leaving
+        && let Some(carry) = carry.as_deref_mut()
+    {
+        carry.pick_up(peon, member.id, false);
     }
     if let Ok(FireButton(id)) = fires.get(entity) {
         state.confirm_fire = Some(*id);

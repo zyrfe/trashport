@@ -31,6 +31,17 @@
 //! - **Broken objects.** A required object that is out of order counts as
 //!   missing for working, with its own line ("The grill is out of order").
 //!   Broken objects add no quality and no capacity.
+//! - **Kitchens.** A room whose type is a kitchen for another
+//!   (`kitchen_for`) cooks for every room of that type it shares an edge
+//!   with that has no solid wall on it: open floor or a doorway, a pass to
+//!   hand meals through. The room cooked for keeps the lowest-numbered such
+//!   kitchen, a working one first. While that kitchen works, its required
+//!   objects marked `from_kitchen` (the cooker) and its staff count as met.
+//!   While it does not, and the room is short of those objects itself, it
+//!   reads "The kitchen next door is not working" instead, and leaves the
+//!   staff to the kitchen's own checklist. A kitchen is worked out before
+//!   the rooms it cooks for, and they are marked whenever it starts or stops
+//!   working or the rooms next to it change.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -52,6 +63,28 @@ use protocol::wear::OutOfOrder;
 
 use crate::map::RoomMap;
 use crate::registry::{RoomRecord, Rooms};
+
+/// What working a room out knows of the others: for a kitchen's customers,
+/// whether the kitchen next door is working.
+pub trait OtherRooms {
+    /// The type and whether it is working of room `id`, if it exists.
+    fn kind_and_working(&self, id: RoomId) -> Option<(&str, bool)>;
+}
+
+impl OtherRooms for Rooms {
+    fn kind_and_working(&self, id: RoomId) -> Option<(&str, bool)> {
+        self.get(id).map(|record| (record.kind(), record.is_working()))
+    }
+}
+
+/// No other rooms: a room worked out alone.
+pub struct NoOtherRooms;
+
+impl OtherRooms for NoOtherRooms {
+    fn kind_and_working(&self, _: RoomId) -> Option<(&str, bool)> {
+        None
+    }
+}
 
 /// Quality every room starts from.
 pub const QUALITY_BASE: i16 = 40;
@@ -88,6 +121,10 @@ pub struct Evaluation {
     /// Whether some entrance can be reached from outdoors, as far as the
     /// map said; true without a map.
     pub reachable: bool,
+    /// For a room kitchens cook for: the kitchen next door that does.
+    pub kitchen: Option<RoomId>,
+    /// For a kitchen: the rooms next door it cooks for, by their type.
+    pub cooks_for: BTreeSet<RoomId>,
 }
 
 impl EvalContext<'_> {
@@ -148,12 +185,43 @@ impl EvalContext<'_> {
     }
 }
 
-/// Works a room out from the world. `broken` says which objects are out of
-/// order.
+/// Works a room out from the world, alone: as [`evaluate_with`], with no
+/// kitchen next door. `broken` says which objects are out of order.
 pub fn evaluate(
     ctx: &EvalContext,
     record: &RoomRecord,
     broken: impl Fn(Entity) -> bool,
+) -> Evaluation {
+    evaluate_with(ctx, record, broken, &NoOtherRooms)
+}
+
+/// The rooms on `record`'s level that share an edge with it with no solid
+/// wall on it, in id order.
+pub fn open_neighbours(ctx: &EvalContext, record: &RoomRecord) -> BTreeSet<RoomId> {
+    let id = record.id();
+    let mut found = BTreeSet::new();
+    for tile in record.tiles() {
+        for side in Side::ALL {
+            let across = side.neighbour(tile);
+            let Some(other) = ctx.map.at(across) else {
+                continue;
+            };
+            if other != id && !found.contains(&other) && !ctx.has_solid_wall(side.edge_of(tile)) {
+                found.insert(other);
+            }
+        }
+    }
+    found
+}
+
+/// Works a room out from the world. `broken` says which objects are out of
+/// order; `others` what is known of the other rooms, for a kitchen next
+/// door.
+pub fn evaluate_with(
+    ctx: &EvalContext,
+    record: &RoomRecord,
+    broken: impl Fn(Entity) -> bool,
+    others: &dyn OtherRooms,
 ) -> Evaluation {
     let id = record.id();
     let inside = |tile: TilePos| ctx.map.is_in(tile, id);
@@ -345,8 +413,53 @@ pub fn evaluate(
             entrances,
             serves: Vec::new(),
             reachable,
+            kitchen: None,
+            cooks_for: BTreeSet::new(),
         };
     };
+
+    // Kitchens next door: the one that cooks for this room, or the rooms
+    // this kitchen cooks for.
+    let fed = ctx.data.rooms.iter().any(|t| t.is_kitchen_for(&def.id));
+    let mut kitchen = None;
+    let mut cooks_for = BTreeSet::new();
+    if fed || def.is_kitchen() {
+        let neighbours = open_neighbours(ctx, record);
+        if def.is_kitchen() {
+            cooks_for = neighbours
+                .iter()
+                .copied()
+                .filter(|&other| {
+                    others
+                        .kind_and_working(other)
+                        .is_some_and(|(kind, _)| def.is_kitchen_for(kind))
+                })
+                .collect();
+        }
+        if fed {
+            let kitchens: Vec<(RoomId, bool)> = neighbours
+                .iter()
+                .filter_map(|&other| {
+                    let (kind, working) = others.kind_and_working(other)?;
+                    ctx.data
+                        .room_type(kind)
+                        .is_some_and(|t| t.is_kitchen_for(&def.id))
+                        .then_some((other, working))
+                })
+                .collect();
+            kitchen = kitchens
+                .iter()
+                .find(|(_, working)| *working)
+                .or(kitchens.first())
+                .map(|&(other, _)| other);
+        }
+    }
+    let kitchen_working = kitchen
+        .and_then(|k| others.kind_and_working(k))
+        .is_some_and(|(_, working)| working);
+    // Short of objects the kitchen would stand in for, with the kitchen
+    // not working.
+    let mut kitchen_short = false;
 
     // The checklist, in a stable order.
     let mut problems = Vec::new();
@@ -363,7 +476,14 @@ pub fn evaluate(
         });
     }
     for need in &def.required {
+        if need.from_kitchen && kitchen_working {
+            continue;
+        }
         let have = count(&need.tag);
+        if need.from_kitchen && kitchen.is_some() && working(&need.tag) < need.count {
+            kitchen_short = true;
+            continue;
+        }
         if have < need.count {
             problems.push(RoomProblem::MissingObjects {
                 tag: need.tag.clone(),
@@ -396,6 +516,9 @@ pub fn evaluate(
             });
         }
     }
+    if kitchen_short {
+        problems.push(RoomProblem::KitchenNotWorking);
+    }
     if def.enclosure == Enclosure::Enclosed {
         for (i, side) in Side::ALL.into_iter().enumerate() {
             if gaps[i] > 0 {
@@ -420,8 +543,12 @@ pub fn evaluate(
     } else if !reachable {
         problems.push(RoomProblem::Unreachable);
     }
+    // Cooking from the kitchen next door: its staff are the kitchen's
+    // business.
+    let kitchen_staffs = kitchen.is_some() && (kitchen_working || kitchen_short);
     if let Some(staff) = &def.staff
         && record.inputs().staff < staff.count
+        && !kitchen_staffs
     {
         problems.push(RoomProblem::NoStaff {
             role: staff.role.clone(),
@@ -500,6 +627,7 @@ pub fn evaluate(
             research: inputs.research,
             total,
         },
+        kitchen,
     };
     Evaluation {
         objects,
@@ -512,6 +640,8 @@ pub fn evaluate(
         stats,
         serves: def.serves.clone(),
         reachable,
+        kitchen,
+        cooks_for,
     }
 }
 
@@ -596,7 +726,9 @@ pub fn widest_square(bounds: TileRect, inside: impl Fn(TilePos) -> bool) -> u8 {
 pub(crate) struct FreshRooms(pub BTreeSet<RoomId>);
 
 /// Works out every dirty room, publishes the result on its entity and
-/// announces what changed.
+/// announces what changed. Kitchens go first, since the rooms they cook for
+/// read whether they work; those rooms are added whenever a kitchen starts
+/// or stops working or the rooms next to it change.
 pub(crate) fn recompute_dirty(
     mut rooms: ResMut<Rooms>,
     mut fresh: ResMut<FreshRooms>,
@@ -630,12 +762,28 @@ pub(crate) fn recompute_dirty(
         metas: metas.as_deref(),
         nav: nav.as_deref(),
     };
-    for id in rooms.take_dirty() {
-        let Some(record) = rooms.get(id) else {
-            continue;
-        };
-        let eval = evaluate(&ctx, record, |entity| broken.contains(entity));
+    let is_kitchen = |rooms: &Rooms, id: RoomId| {
+        rooms
+            .get(id)
+            .and_then(|record| data.room_type(record.kind()))
+            .is_some_and(|def| def.is_kitchen())
+    };
+    let mut dirty = rooms.take_dirty();
+    // A room that is no longer a kitchen leaves the rooms it cooked for.
+    let orphaned: Vec<RoomId> = dirty
+        .iter()
+        .filter(|&&id| !is_kitchen(&rooms, id))
+        .flat_map(|&id| rooms.supplied_by(id).collect::<Vec<_>>())
+        .collect();
+    dirty.extend(orphaned);
+    let (kitchens, mut rest): (BTreeSet<RoomId>, BTreeSet<RoomId>) =
+        dirty.into_iter().partition(|&id| is_kitchen(&rooms, id));
+    let mut pass = |rooms: &mut Rooms, id: RoomId| -> Option<(bool, bool, BTreeSet<RoomId>)> {
+        let record = rooms.get(id)?;
+        let eval = evaluate_with(&ctx, record, |entity| broken.contains(entity), &*rooms);
         let was_working = record.status().working;
+        let old_kitchen = record.kitchen;
+        let cooks_for = eval.cooks_for;
         let record = rooms.get_mut(id).expect("checked above");
         let old_objects = std::mem::replace(&mut record.objects, eval.objects);
         record.by_tag = eval.by_tag;
@@ -644,9 +792,11 @@ pub(crate) fn recompute_dirty(
         record.stats = eval.stats;
         record.serves = eval.serves;
         record.reachable = eval.reachable;
+        record.kitchen = eval.kitchen;
         record.revision += 1;
         let working = record.status.working;
         let entity = record.entity;
+        let new_kitchen = record.kitchen;
         let new_objects = record.objects.clone();
         let mut any = false;
         if let Ok((mut room, mut shape, mut status, mut entrances, mut stats)) =
@@ -660,6 +810,7 @@ pub(crate) fn recompute_dirty(
         }
         rooms.reindex_objects(id, &old_objects, &new_objects);
         rooms.reindex_serving(id);
+        rooms.relink(id, old_kitchen, new_kitchen);
         rooms.count_recompute();
 
         let is_new = fresh.0.remove(&id);
@@ -684,6 +835,21 @@ pub(crate) fn recompute_dirty(
             }
             _ => {}
         }
+        Some((was_working, working, cooks_for))
+    };
+    for id in kitchens {
+        let before: BTreeSet<RoomId> = rooms.supplied_by(id).collect();
+        let Some((was_working, working, next_door)) = pass(&mut rooms, id) else {
+            continue;
+        };
+        if was_working != working {
+            rest.extend(before.union(&next_door).copied());
+        } else {
+            rest.extend(before.symmetric_difference(&next_door).copied());
+        }
+    }
+    for id in rest {
+        pass(&mut rooms, id);
     }
     fresh.0.clear();
 }

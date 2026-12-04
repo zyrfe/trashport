@@ -11,8 +11,9 @@
 //!   every shelf and cabinet sells ([`buy_in_room`]). A snack bar customer
 //!   with a free seat sits down to eat or drink.
 //! - **Diner.** Order and pay at the counter as above; a meal comes from a
-//!   cooker (the grill, a noodle counter) and goes on the kitchen's order
-//!   list ([`RoomLife::order_paid`]). The customer takes a free seat and
+//!   cooker (the grill, a noodle counter, or the cookers of a working back
+//!   kitchen next door, see [`menu`]) and goes on the diner's order list
+//!   ([`RoomLife::order_paid`]), which the kitchen's cooks work through too. The customer takes a free seat and
 //!   waits while a cook at the grill works through the orders in turn, a
 //!   grill's batch at a time ([`tuning::MEALS_PER_BATCH`]), then eats. No
 //!   free seat: they wait and eat standing, with [`Thought::NowhereToSit`].
@@ -354,8 +355,29 @@ pub fn at_counter(need: Need) -> bool {
     !kinds_for(need).is_empty()
 }
 
-/// The stocked objects in a room that sell goods for `need` to a visitor
-/// (see [`kinds_for_visitor`]), in the room's order, skipping broken ones.
+/// The objects whose stock a room sells: its own, then the cookers of the
+/// working back kitchen next door that cooks for it, if any.
+pub fn menu(world: &Surroundings, record: &RoomRecord) -> Vec<Entity> {
+    let mut objects = record.objects().to_vec();
+    if let Some(kitchen) = world.rooms.and_then(|rooms| rooms.kitchen_for(record.id())) {
+        objects.extend_from_slice(kitchen.objects_tagged(tuning::TAG_COOKER));
+    }
+    objects
+}
+
+/// The cookers a room's meals come from: its own, and those of the working
+/// back kitchen next door.
+fn has_cookers(world: &Surroundings, record: &RoomRecord) -> bool {
+    !record.objects_tagged(tuning::TAG_COOKER).is_empty()
+        || world
+            .rooms
+            .and_then(|rooms| rooms.kitchen_for(record.id()))
+            .is_some_and(|kitchen| !kitchen.objects_tagged(tuning::TAG_COOKER).is_empty())
+}
+
+/// The stocked objects that sell goods for `need` to a visitor in a room
+/// (see [`kinds_for_visitor`]), in the order of its [`menu`], skipping
+/// broken ones.
 fn sources(
     world: &Surroundings,
     record: &RoomRecord,
@@ -363,10 +385,8 @@ fn sources(
     quick: bool,
     stocks: &Query<&mut Stock>,
 ) -> Vec<Entity> {
-    record
-        .objects()
-        .iter()
-        .copied()
+    menu(world, record)
+        .into_iter()
         .filter(|&object| !world.is_broken(object))
         .filter(|&object| {
             stocks.get(object).is_ok_and(|stock| {
@@ -466,9 +486,7 @@ pub fn offers_to(
             }
             // A kitchen far behind: a hungry customer sees the crowd at
             // the pass and does not join it.
-            let cooking = need == Need::Hunger
-                && !quick
-                && !record.objects_tagged(tuning::TAG_COOKER).is_empty();
+            let cooking = need == Need::Hunger && !quick && has_cookers(world, record);
             if cooking && commons.life.pending(record.id()) >= kitchen_backlog(duty.cooks) {
                 return Err(Refusal::LineFull);
             }

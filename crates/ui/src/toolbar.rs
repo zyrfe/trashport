@@ -70,7 +70,7 @@ fn tool_hint(active: &ActiveTool) -> &'static str {
         Tool::Object if active.object.is_none() => {
             "Choose an item to place, or click something in the port to inspect it."
         }
-        Tool::Object => "Left-click to place. R rotates. Right-click to put the item down.",
+        Tool::Object => "Left-click to place. R rotates. Right-click or Esc to put the item down.",
         Tool::Rooms => {
             "Drag over floor to designate. Drag from inside a room to extend it; hold Ctrl/Alt/Cmd to shrink. Click a room to inspect it."
         }
@@ -312,7 +312,7 @@ pub(crate) fn update_tool_hint(
         return;
     }
     let line = if active.doorway(&room_tool, &data).is_some() {
-        "Click a wall or grid edge to fit a sliding hatch. Right-click to finish.".to_owned()
+        "Click a wall or grid edge to fit a sliding hatch. Right-click or Esc to finish.".to_owned()
     } else if active.tool == Tool::Rooms
         && room_tool.mode == RoomMode::Designate
         && let Some(def) = room_tool.kind.as_deref().and_then(|id| data.room_type(id))

@@ -41,8 +41,8 @@
 //
 // Rooms are what the classes mostly open (port_classes.ron): the Truck Stop
 // opens the diner, lounge and restroom, with stairs and the cookers; the
-// Waystation opens the shop and workshop, with shop shelves and racks. The
-// staff room comes with Help Wanted. Projects here make each room type
+// Waystation opens the shop, workshop and back kitchen, with shop shelves,
+// racks and the kitchen equipment. The staff room comes with Help Wanted. Projects here make each room type
 // better once it is open.
 [
     // -- Gas Station ---------------------------------------------------------
@@ -190,6 +190,15 @@
     ),
 
     // -- Waystation ----------------------------------------------------------
+    (
+        id: "yes_chef",
+        name: "Yes, Chef!",
+        branch: Efficiency,
+        description: "Everyone in the kitchen shouts it. Nobody knows who Chef is.",
+        cost: 150,
+        class: "waystation",
+        effects: [RoomQuality("kitchen", 12)],
+    ),
     (
         id: "asteroid_billboards",
         name: "Asteroid Billboards",

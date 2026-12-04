@@ -50,6 +50,7 @@ build = { path = "crates/build" }
 nav = { path = "crates/nav" }
 fields = { path = "crates/fields" }
 jobs = { path = "crates/jobs" }
+construction = { path = "crates/construction" }
 grime = { path = "crates/grime" }
 wear = { path = "crates/wear" }
 pests = { path = "crates/pests" }
@@ -63,6 +64,7 @@ peons = { path = "crates/peons" }
 ships = { path = "crates/ships" }
 economy = { path = "crates/economy" }
 # Client area crates.
+sound = { path = "crates/sound" }
 camera = { path = "crates/camera" }
 view = { path = "crates/view" }
 buildtools = { path = "crates/buildtools" }

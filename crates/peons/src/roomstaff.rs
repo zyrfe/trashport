@@ -26,6 +26,16 @@
 //! a counter and a cooker at once: the cook there serves and cooks. A clerk
 //! arriving at a counter a cook is covering takes it over.
 //!
+//! # Back kitchens
+//!
+//! A cook assigned to a back kitchen (a room type with `kitchen_for`) works
+//! its cookers for every room it cooks for ([`Rooms::order_rooms`]): the
+//! orders taken at the diner next door, oldest first. With no clerk on duty
+//! there, the cook comes through to take orders at the diner's counter as
+//! above. Cooks in a kitchen work faster the better it is
+//! ([`kitchen_speed`]). A kitchen is staff only, but cooks
+//! are its own staff, so they can be assigned to it.
+//!
 //! Staff on a break, walking in, unpaid or let go are not on duty, and a
 //! room with nobody on duty is not serving: customers waiting there give
 //! up with `Thought::NoStaff`.
@@ -58,11 +68,11 @@ pub fn can_staff(role: StaffRole, record: &RoomRecord, data: &GameData) -> bool 
     let Some(def) = data.room_type(record.kind()) else {
         return false;
     };
-    if def.staff_only {
-        return false;
-    }
     if role_wanted(def) == Some(role) {
         return true;
+    }
+    if def.staff_only {
+        return false;
     }
     match role {
         StaffRole::Clerk => def.service.iter().any(|tag| tag == tuning::TAG_COUNTER),
@@ -289,7 +299,7 @@ pub fn plan(
     })
 }
 
-/// A counter in `room` with a customer waiting at it and nobody serving.
+/// A counter in `record` with a customer waiting at it and nobody serving.
 fn unserved_counter(
     record: &RoomRecord,
     commons: &Commons,
@@ -305,6 +315,46 @@ fn unserved_counter(
                 && !commons.life.counters.contains_key(counter)
                 && !commons.claims.posts.contains_key(counter)
         })
+}
+
+/// A counter a cook in `room` could take orders at: in the room itself, or
+/// for a back kitchen in a working room it cooks for. Only rooms with no
+/// clerk on duty, and only while the cooking is not too far behind.
+fn counter_to_cover(room: RoomId, world: &Surroundings, commons: &Commons) -> Option<Entity> {
+    let rooms = world.rooms?;
+    rooms
+        .order_rooms(room)
+        .into_iter()
+        .filter_map(|id| rooms.get(id))
+        .filter(|record| record.id() == room || record.is_working())
+        .filter(|record| commons.life.duty(record.id()).clerks == 0)
+        .find_map(|record| unserved_counter(record, commons, world))
+}
+
+/// The rooms whose orders a cook in `room` works through: those a back
+/// kitchen cooks for, or the room itself.
+fn order_rooms(room: RoomId, world: &Surroundings) -> Vec<RoomId> {
+    world
+        .rooms
+        .map_or_else(|| vec![room], |rooms| rooms.order_rooms(room))
+}
+
+/// How much faster a cook works in `record`: by the quality of a back
+/// kitchen, 1 anywhere else.
+pub fn kitchen_speed(record: Option<&RoomRecord>, world: &Surroundings) -> f32 {
+    let Some(record) = record else {
+        return 1.0;
+    };
+    let kitchen = world
+        .data
+        .room_type(record.kind())
+        .is_some_and(|def| def.is_kitchen());
+    if !kitchen {
+        return 1.0;
+    }
+    let points = record.stats().quality.total as f32 - rooms::status::QUALITY_BASE as f32;
+    let (slowest, fastest) = tuning::KITCHEN_SPEED_RANGE;
+    (1.0 + points * tuning::KITCHEN_SPEED_PER_POINT).clamp(slowest, fastest)
 }
 
 /// One tick of a room staff member walking to or working at a post.
@@ -371,9 +421,9 @@ pub fn step(
                 motion.heading = spot.yaw;
             }
             let record = world.rooms.and_then(|rooms| rooms.get(room));
-            let duty = commons.life.duty(room);
             let mut busy = false;
-            let pending = commons.life.pending(room);
+            let orders = order_rooms(room, world);
+            let pending = commons.life.pending_in(&orders);
             match station {
                 Station::Kitchen => {
                     let counter_here = has_tag(world, post, tuning::TAG_COUNTER);
@@ -381,10 +431,8 @@ pub fn step(
                     // not too far behind.
                     if staff.role == StaffRole::Cook
                         && !counter_here
-                        && duty.clerks == 0
                         && pending < tuning::COOK_MAX_PENDING
-                        && let Some(record) = record
-                        && let Some(counter) = unserved_counter(record, commons, world)
+                        && let Some(counter) = counter_to_cover(room, world, commons)
                         && let Some(spot) = staff_spot(world, counter)
                         && start_walk(walker, motion.pos, spot, false, world)
                     {
@@ -401,7 +449,8 @@ pub fn step(
                         return;
                     }
                     if pending > 0 {
-                        commons.life.cook_at(room, world.staff_work(), now);
+                        let speed = world.staff_work() * kitchen_speed(record, world);
+                        commons.life.cook_in(&orders, speed, now);
                         busy = true;
                     } else if counter_here {
                         busy = commons.life.waiting.contains_key(&post);
@@ -410,7 +459,13 @@ pub fn step(
                 Station::Counter => {
                     busy = commons.life.waiting.contains_key(&post);
                     if staff.role == StaffRole::Cook {
-                        let clerk_here = duty.clerks > 0;
+                        // The counter may be in the room a back kitchen
+                        // cooks for: its clerks are the ones that count.
+                        let counter_room = world
+                            .rooms
+                            .and_then(|rooms| rooms.room_of_object(post))
+                            .unwrap_or(room);
+                        let clerk_here = commons.life.duty(counter_room).clerks > 0;
                         let behind = pending >= tuning::COOK_MAX_PENDING;
                         let quiet_long =
                             now.saturating_sub(quiet) > tuning::COOK_COUNTER_LINGER_TICKS;

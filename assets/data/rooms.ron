@@ -11,7 +11,9 @@
 // required:           objects it must contain, as (tag, count), with an
 //                     optional label and plural for the checklist. Tags are
 //                     in objects.ron. An object counts for a room when its
-//                     whole footprint is inside it.
+//                     whole footprint is inside it. from_kitchen: true lets
+//                     a working kitchen next door stand in for them, and for
+//                     the room's staff (see kitchen_for)
 // optional:           objects that raise its quality, as (tag, points, max):
 //                     points for each, counting at most max of them
 // serves:             needs a working room serves: thirst, hunger, toilet,
@@ -32,6 +34,12 @@
 // names:              given to new rooms of this type, in order, while unused
 // mess_multiplier:    how much faster than plain floor it gets dirty (default
 //                     1.0): restrooms and diners high, lounges low
+// kitchen_for:        room types this one is a kitchen for. It cooks for each
+//                     room of those types it shares an edge with that has no
+//                     solid wall on it (open floor or a doorway): its cooks
+//                     cook that room's orders, its cookers' meals are sold at
+//                     that room's counter and booked to it, and with no clerk
+//                     on duty a cook comes through to take orders
 //
 // An enclosed room's ways in are doorways (the doorway wall type), gaps no
 // wider than max_entrance_width, or the foot or top of stairs. A room works
@@ -79,7 +87,7 @@
         min_width: 4,
         required: [
             (tag: "counter", count: 1),
-            (tag: "cooker", count: 1),
+            (tag: "cooker", count: 1, from_kitchen: true),
             (tag: "table", count: 2),
         ],
         optional: [
@@ -103,6 +111,42 @@
             "Mystery Meat Cafe",
             "Crater Grill",
             "Lukewarm Larry's",
+        ],
+    ),
+    (
+        // The diner's back of house. Cooks for a Greasy Spoon next door, so
+        // the diner's floor can be all tables. Customers never come in.
+        id: "kitchen",
+        name: "Back Kitchen",
+        description: "Where the meals happen, out of sight. Health inspectors take the long way round.",
+        color: (196, 58, 74),
+        min_tiles: 8,
+        min_width: 2,
+        required: [
+            (tag: "cooker", count: 1),
+            (tag: "prep", count: 1, label: Some("prep counter")),
+        ],
+        // A good kitchen cooks faster: cooks there work quicker by its
+        // quality (crates/peons/src/tuning.rs, KITCHEN_SPEED_PER_POINT).
+        optional: [
+            (tag: "cooker", points: 4, max: 3),
+            (tag: "fridge", points: 8, max: 2),
+            (tag: "prep", points: 3, max: 2),
+            (tag: "dishwasher", points: 8, max: 1),
+            (tag: "sink", points: 4, max: 1),
+            (tag: "bin", points: 3, max: 1),
+        ],
+        staff: Some((role: "cook", count: 1)),
+        staff_only: true,
+        kitchen_for: ["diner"],
+        cost_per_tile: 20,
+        mess_multiplier: 2.0,
+        names: [
+            "The Back",
+            "Grease Central",
+            "The Engine Room",
+            "The Hot Zone",
+            "Chef's Bunker",
         ],
     ),
     (

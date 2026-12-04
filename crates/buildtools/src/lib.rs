@@ -15,7 +15,7 @@
 //! out and designates rooms ([`room_tool`]).
 
 use bevy::prelude::*;
-use build::{BuildContext, BuildPlan, BuildRejection, ObjectIndex, Target};
+use build::{Blueprints, BuildContext, BuildPlan, BuildRejection, ObjectIndex, Target};
 use camera::{CameraSystems, CursorOnPlane, PointerOverUi, WorldRightClick};
 use content::ModelMetas;
 use grid::Grid;
@@ -30,18 +30,21 @@ use std::collections::HashMap;
 use view::ModelParts;
 use view::mesh::{Faces, MeshBuilder};
 
+pub mod carry;
 mod ghost;
 mod picking;
 pub mod room_tool;
 pub mod selection;
 
 pub use room_tool::{RoomAction, RoomMode, RoomPreview, RoomTool, TileMark};
+pub use carry::{Carry, Held};
 pub use selection::Selection;
 
 pub struct BuildToolsPlugin;
 
 impl Plugin for BuildToolsPlugin {
     fn build(&self, app: &mut App) {
+        app.add_plugins(carry::CarryPlugin);
         app.init_resource::<ActiveTool>()
             .init_resource::<Selection>()
             .init_resource::<Gesture>()
@@ -247,11 +250,24 @@ fn default_selections(data: Res<GameData>, mut active: ResMut<ActiveTool>) {
 
 fn tool_hotkeys(
     keys: Res<ButtonInput<KeyCode>>,
+    buttons: Res<ButtonInput<MouseButton>>,
+    mut right_clicks: MessageReader<WorldRightClick>,
     captured: Option<Res<camera::KeyboardCaptured>>,
     mut active: ResMut<ActiveTool>,
     mut gesture: ResMut<Gesture>,
     mut selection: ResMut<Selection>,
+    mut rooms: ResMut<RoomTool>,
+    mut press_dropped_gesture: Local<bool>,
 ) {
+    // A right press drops a gesture at once, even when it becomes a camera
+    // pan. The click it makes has then backed out its one step already.
+    if buttons.just_pressed(MouseButton::Right) {
+        *press_dropped_gesture = *gesture != Gesture::Idle;
+        *gesture = Gesture::Idle;
+    }
+    if right_clicks.read().count() > 0 && !std::mem::take(&mut *press_dropped_gesture) {
+        back_out(&mut active, &mut gesture, &mut selection, &mut rooms);
+    }
     if captured.is_some_and(|c| c.0) {
         return;
     }
@@ -261,18 +277,30 @@ fn tool_hotkeys(
             *gesture = Gesture::Idle;
         }
     }
-    if selection::escape_clears_selection(&keys, &gesture, &mut selection) {
-        return;
-    }
     if keys.just_pressed(KeyCode::Escape) {
-        if *gesture != Gesture::Idle {
-            *gesture = Gesture::Idle;
-        } else {
-            active.tool = Tool::Select;
-        }
+        back_out(&mut active, &mut gesture, &mut selection, &mut rooms);
     }
     if keys.just_pressed(KeyCode::KeyR) && active.tool == Tool::Object && active.object.is_some() {
         active.rotation = active.rotation.next();
+    }
+}
+
+/// One step back, for Esc and a right click in the world: drop the gesture
+/// in progress, else close the selection, else put the tool away. The room
+/// tool comes back designating, not fitting doors.
+fn back_out(
+    active: &mut ActiveTool,
+    gesture: &mut Gesture,
+    selection: &mut Selection,
+    rooms: &mut RoomTool,
+) {
+    if *gesture != Gesture::Idle {
+        *gesture = Gesture::Idle;
+    } else if selection.entity.is_some() {
+        selection.entity = None;
+    } else {
+        active.tool = Tool::Select;
+        rooms.mode = RoomMode::Designate;
     }
 }
 
@@ -294,26 +322,14 @@ fn update_gesture(
     over_ui: Res<PointerOverUi>,
     buttons: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
-    mut right_clicks: MessageReader<WorldRightClick>,
-    mut active: ResMut<ActiveTool>,
-    mut rooms: ResMut<RoomTool>,
+    active: Res<ActiveTool>,
+    rooms: Res<RoomTool>,
     data: Res<GameData>,
     picker: picking::ConstructionPicker,
     mut gesture: ResMut<Gesture>,
     mut preview: ResMut<Preview>,
     mut send: MessageWriter<BuildCommand>,
 ) {
-    if buttons.just_pressed(MouseButton::Right) {
-        *gesture = Gesture::Idle;
-    }
-    if right_clicks.read().count() > 0 {
-        match active.tool {
-            Tool::Object => active.object = None,
-            Tool::Rooms if rooms.mode == RoomMode::Door => rooms.mode = RoomMode::Designate,
-            Tool::Wall if data.wall_passable(active.wall) => active.tool = Tool::Select,
-            _ => {}
-        }
-    }
     let level = cursor.level;
     let pressed = buttons.just_pressed(MouseButton::Left) && !over_ui.0;
     let released = buttons.just_released(MouseButton::Left);
@@ -416,6 +432,7 @@ fn validate_preview(
     site: Option<Res<Site>>,
     data: Res<GameData>,
     objects: Res<ObjectIndex>,
+    plans: Res<Blueprints>,
     map: Res<rooms::RoomMap>,
     mut preview: ResMut<Preview>,
 ) {
@@ -423,7 +440,12 @@ fn validate_preview(
         preview.result = None;
         return;
     };
-    if !preview.is_changed() && !grid.is_changed() && !objects.is_changed() && !map.is_changed() {
+    if !preview.is_changed()
+        && !grid.is_changed()
+        && !objects.is_changed()
+        && !plans.is_changed()
+        && !map.is_changed()
+    {
         return;
     }
     let room = match &preview.command {
@@ -444,6 +466,7 @@ fn validate_preview(
         site: &site,
         data: &data,
         objects: &objects,
+        plans: Some(&plans),
     };
     let result = preview
         .command

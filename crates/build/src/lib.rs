@@ -15,6 +15,10 @@
 //! 3. The changes are applied to the [`Grid`] and placed-object entities.
 //! 4. [`BuildApplied`] is triggered. This is the hook for charging money and
 //!    recording ownership.
+//!
+//! With [`Construction::Staffed`], step 3 lays the changes out as
+//! [`Blueprint`]s instead (see [`plans`]); money still moves at step 4, when
+//! the work is ordered. Validation always counts blueprints as built.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -23,16 +27,18 @@ use bevy::prelude::*;
 use bevy_replicon::prelude::*;
 use grid::Grid;
 use net::is_server;
-use protocol::build::{BuildCommand, FloorId, PlacedObject, WallId, footprint_rect};
+use protocol::build::{Blueprint, BuildCommand, FloorId, PlacedObject, WallId, footprint_rect};
 use protocol::coords::{Edge, Level, TilePos};
 use protocol::defs::{GameData, ObjectKind, ObjectLayer};
 use protocol::feedback::CommandRejected;
 use protocol::players::{Player, PlayerId};
 use protocol::site::Site;
 
+pub mod plans;
 mod save;
 mod stairs;
 
+pub use plans::{Blueprints, Construction, queue_plan};
 pub use stairs::{StairsRef, StairsRejection, check_stairs_placement, check_stairs_removal};
 
 /// Largest floor rectangle one command may cover.
@@ -46,10 +52,15 @@ impl Plugin for BuildPlugin {
     fn build(&self, app: &mut App) {
         ::save::SaveAppExt::add_save_section::<save::BuildSection>(app);
         app.init_resource::<ObjectIndex>()
+            .init_resource::<Blueprints>()
+            .init_resource::<Construction>()
             .replicate::<PlacedObject>()
+            .replicate::<Blueprint>()
             .add_client_message::<BuildCommand>(Channel::Ordered)
             .add_observer(index_inserted_object)
             .add_observer(unindex_removed_object)
+            .add_observer(plans::index_inserted_blueprint)
+            .add_observer(plans::unindex_removed_blueprint)
             .add_systems(
                 Update,
                 process_build_commands
@@ -221,6 +232,8 @@ pub enum BuildRejection {
     DoorwayNeedsFloor,
     /// Scenery players cannot place, such as rubble.
     NotBuildable(String),
+    /// Work is already planned here. Call the blueprint off first.
+    Planned,
 }
 
 impl fmt::Display for BuildRejection {
@@ -248,6 +261,7 @@ impl fmt::Display for BuildRejection {
                 write!(f, "A doorway needs floor on both sides")
             }
             BuildRejection::NotBuildable(name) => write!(f, "{name} cannot be built"),
+            BuildRejection::Planned => write!(f, "Work is already planned here"),
         }
     }
 }
@@ -268,6 +282,8 @@ pub enum BuildChange {
         entity: Entity,
         object: PlacedObject,
     },
+    /// Call off a blueprint before it is built, giving back all it cost.
+    CancelBlueprint { entity: Entity, refund: i64 },
 }
 
 /// The validated result of a command: what it changes and what it costs.
@@ -307,11 +323,18 @@ impl BuildPlan {
 }
 
 /// Everything validation reads.
+///
+/// With `plans`, validation sees the world as it will be once every
+/// blueprint is built; read the grid and objects through the context's own
+/// methods ([`BuildContext::floor`], [`BuildContext::object_at`] and so on),
+/// which lay the plans over `grid` and `objects`.
+#[derive(Clone, Copy)]
 pub struct BuildContext<'a> {
     pub grid: &'a Grid,
     pub site: &'a Site,
     pub data: &'a GameData,
     pub objects: &'a ObjectIndex,
+    pub plans: Option<&'a Blueprints>,
 }
 
 impl<'a> BuildContext<'a> {
@@ -322,12 +345,12 @@ impl<'a> BuildContext<'a> {
             site: world.get_resource::<Site>()?,
             data: world.get_resource::<GameData>()?,
             objects: world.get_resource::<ObjectIndex>()?,
+            plans: world.get_resource::<Blueprints>(),
         })
     }
 
     fn object_name(&self, entity: Entity) -> String {
-        self.objects
-            .get(entity)
+        self.object(entity)
             .and_then(|object| self.data.object(&object.def))
             .map_or_else(|| "something".to_owned(), |def| def.name.clone())
     }
@@ -354,6 +377,11 @@ pub fn plan(
             }
             let mut plan = BuildPlan::default();
             for tile in rect.tiles() {
+                if ctx.floor_is_planned(tile) {
+                    plan.skipped
+                        .push((Target::Tile(tile), BuildRejection::Planned));
+                    continue;
+                }
                 match check_floor_placement(ctx, tile, *floor) {
                     Ok(()) => {
                         plan.changes.push(BuildChange::Floor {
@@ -374,9 +402,12 @@ pub fn plan(
             let mut plan = BuildPlan::default();
             for tile in rect.tiles() {
                 match check_floor_removal(ctx, tile) {
-                    Ok(()) => plan.changes.push(BuildChange::Floor {
-                        tile,
-                        floor: FloorId::NONE,
+                    Ok(()) => plan.changes.push(match ctx.planned_floor(tile) {
+                        Some(blueprint) => ctx.cancel(blueprint),
+                        None => BuildChange::Floor {
+                            tile,
+                            floor: FloorId::NONE,
+                        },
                     }),
                     Err(reason) => plan.skipped.push((Target::Tile(tile), reason)),
                 }
@@ -393,6 +424,11 @@ pub fn plan(
             }
             let mut plan = BuildPlan::default();
             for edge in run.edges() {
+                if ctx.wall_is_planned(edge) {
+                    plan.skipped
+                        .push((Target::Edge(edge), BuildRejection::Planned));
+                    continue;
+                }
                 match check_wall_placement(ctx, edge, *wall) {
                     Ok(()) => {
                         plan.changes.push(BuildChange::Wall { edge, wall: *wall });
@@ -409,10 +445,13 @@ pub fn plan(
             }
             let mut plan = BuildPlan::default();
             for edge in run.edges() {
-                if ctx.grid.has_wall(edge) {
-                    plan.changes.push(BuildChange::Wall {
-                        edge,
-                        wall: WallId::NONE,
+                if ctx.has_wall(edge) {
+                    plan.changes.push(match ctx.planned_wall(edge) {
+                        Some(blueprint) => ctx.cancel(blueprint),
+                        None => BuildChange::Wall {
+                            edge,
+                            wall: WallId::NONE,
+                        },
                     });
                 } else {
                     plan.skipped
@@ -461,13 +500,13 @@ pub fn plan(
             })
         }
         BuildCommand::RemoveObject { tile } => {
+            // Through the plans, so a planned object is found as its
+            // blueprint and bulldozing it calls the blueprint off.
             let entity = ctx
-                .objects
-                .top_at(*tile)
+                .top_object_at(*tile)
                 .ok_or(BuildRejection::NothingThere)?;
             let object = ctx
-                .objects
-                .get(entity)
+                .object(entity)
                 .cloned()
                 .ok_or(BuildRejection::NothingThere)?;
             if ctx.is_stairs(&object) {
@@ -479,8 +518,13 @@ pub fn plan(
                     },
                 )?;
             }
+            let change = if ctx.is_blueprint(entity) {
+                ctx.cancel(entity)
+            } else {
+                BuildChange::DespawnObject { entity, object }
+            };
             Ok(BuildPlan {
-                changes: vec![BuildChange::DespawnObject { entity, object }],
+                changes: vec![change],
                 cost: 0,
                 skipped: Vec::new(),
             })
@@ -497,13 +541,13 @@ pub fn check_floor_placement(
     if !ctx.site.contains(tile) {
         return Err(BuildRejection::OutOfBounds);
     }
-    if tile.level > 0 && !ctx.grid.has_floor(tile.with_level(tile.level - 1)) {
+    if tile.level > 0 && !ctx.has_floor(tile.with_level(tile.level - 1)) {
         return Err(BuildRejection::NeedsSupport);
     }
     if ctx.stairs_below(tile).is_some() {
         return Err(StairsRejection::Stairwell.into());
     }
-    if ctx.grid.floor(tile) == floor {
+    if ctx.floor(tile) == floor {
         return Err(BuildRejection::NothingToChange);
     }
     Ok(())
@@ -514,22 +558,22 @@ pub fn check_floor_removal(ctx: &BuildContext, tile: TilePos) -> Result<(), Buil
     if !ctx.site.contains(tile) {
         return Err(BuildRejection::OutOfBounds);
     }
-    if !ctx.grid.has_floor(tile) {
+    if !ctx.has_floor(tile) {
         return Err(BuildRejection::NothingToChange);
     }
-    if tile.level + 1 < ctx.site.levels && ctx.grid.has_floor(tile.with_level(tile.level + 1)) {
+    if tile.level + 1 < ctx.site.levels && ctx.has_floor(tile.with_level(tile.level + 1)) {
         return Err(BuildRejection::SupportsFloorAbove);
     }
     if tile.level > 0 && !ctx.stairs_ending_at(tile).is_empty() {
         return Err(StairsRejection::ServesStairs.into());
     }
     if tile.level > 0 {
-        if ctx.objects.top_at(tile).is_some() {
+        if ctx.top_object_at(tile).is_some() {
             return Err(BuildRejection::SupportsObject);
         }
         // Conservative: upper-level walls need floor on one side, so keep
         // floor under any wall. Remove the walls first.
-        if tile.edges().into_iter().any(|edge| ctx.grid.has_wall(edge)) {
+        if tile.edges().into_iter().any(|edge| ctx.has_wall(edge)) {
             return Err(BuildRejection::SupportsWall);
         }
     }
@@ -556,7 +600,7 @@ pub fn check_wall_placement(
     if !ctx.wall_supported(edge) {
         return Err(BuildRejection::NeedsFloor);
     }
-    if ctx.objects.splits_object(edge) {
+    if ctx.splits_object(edge) {
         return Err(BuildRejection::ObjectInTheWay);
     }
     if ctx.wall_blocks_stairs(edge, wall) {
@@ -565,7 +609,7 @@ pub fn check_wall_placement(
     if ctx.data.wall_passable(wall) {
         ctx.check_doorway_sides(edge)?;
     }
-    if ctx.grid.wall(edge) == wall {
+    if ctx.wall(edge) == wall {
         return Err(BuildRejection::NothingToChange);
     }
     Ok(())
@@ -574,12 +618,12 @@ pub fn check_wall_placement(
 impl BuildContext<'_> {
     /// Whether a doorway stands on `edge`.
     pub fn is_doorway(&self, edge: Edge) -> bool {
-        self.data.wall_passable(self.grid.wall(edge))
+        self.data.wall_passable(self.wall(edge))
     }
 
     /// Whether a solid wall, not a doorway, stands on `edge`.
     pub fn has_solid_wall(&self, edge: Edge) -> bool {
-        self.grid.has_wall(edge) && !self.is_doorway(edge)
+        self.has_wall(edge) && !self.is_doorway(edge)
     }
 
     /// Both sides of a doorway on `edge` can be stepped onto (see
@@ -592,7 +636,7 @@ impl BuildContext<'_> {
             if let Some(name) = stairs::blocker_at(self, tile) {
                 return Err(BuildRejection::DoorwayBlocked(name));
             }
-            if tile.level > 0 && !self.grid.has_floor(tile) {
+            if tile.level > 0 && !self.has_floor(tile) {
                 return Err(BuildRejection::DoorwayNeedsFloor);
             }
         }
@@ -637,14 +681,14 @@ pub fn check_object_placement(
         if !ctx.site.contains(tile) {
             return Err(BuildRejection::OutOfBounds);
         }
-        if tile.level > 0 && !ctx.grid.has_floor(tile) {
+        if tile.level > 0 && !ctx.has_floor(tile) {
             return Err(BuildRejection::NeedsFloor);
         }
-        if let Some(other) = ctx.objects.at(tile, object.layer) {
+        if let Some(other) = ctx.object_at(tile, object.layer) {
             return Err(BuildRejection::Overlaps(ctx.object_name(other)));
         }
     }
-    if rect.interior_edges().any(|edge| ctx.grid.has_wall(edge)) {
+    if rect.interior_edges().any(|edge| ctx.has_wall(edge)) {
         return Err(BuildRejection::WallInTheWay);
     }
     if stairs::object_blocks_stairs(ctx, object) {
@@ -686,7 +730,8 @@ impl BuildRequest {
     }
 }
 
-/// Triggered on the server after a command has been applied.
+/// Triggered on the server after a command has been applied, or, with
+/// [`Construction::Staffed`], laid out as blueprints.
 ///
 /// The economy hook: charge [`BuildApplied::cost`] and record ownership here.
 #[derive(Event, Debug, Clone)]
@@ -697,7 +742,8 @@ pub struct BuildApplied {
     pub command: BuildCommand,
     pub cost: i64,
     pub changes: Vec<BuildChange>,
-    /// Entities spawned for [`BuildChange::SpawnObject`], in order.
+    /// Entities spawned for [`BuildChange::SpawnObject`], in order; with
+    /// staffed construction, the blueprints spawned.
     pub spawned: Vec<Entity>,
 }
 
@@ -737,7 +783,12 @@ fn process_build_commands(world: &mut World) {
             send_rejection(world, client_id, reason);
             continue;
         }
-        let spawned = apply_plan(world, &request.plan);
+        let staffed = world.get_resource::<Construction>() == Some(&Construction::Staffed);
+        let spawned = if staffed {
+            queue_plan(world, &request.command, &request.plan, owner)
+        } else {
+            apply_plan(world, &request.plan)
+        };
         debug!(
             "applied {:?}: {} changes, cost {}",
             request.command,
@@ -772,6 +823,11 @@ pub fn apply_plan(world: &mut World, plan: &BuildPlan) -> Vec<Entity> {
             }
             BuildChange::DespawnObject { entity, .. } => {
                 world.despawn(*entity);
+            }
+            BuildChange::CancelBlueprint { entity, .. } => {
+                if world.get::<Blueprint>(*entity).is_some() {
+                    world.despawn(*entity);
+                }
             }
         }
     }

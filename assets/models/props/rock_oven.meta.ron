@@ -1,0 +1,8 @@
+(
+    id: "rock_oven",
+    category: "props",
+    bounds: (min: (-0.95, 0.0, -0.4701), max: (0.9415, 2.2184, 0.495)),
+    sockets: { "staff": (translation: (0.0, 0.0, 0.8), yaw: 3.1416) },
+    animations: [],
+    triangles: 4614,
+)

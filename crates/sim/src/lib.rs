@@ -14,6 +14,7 @@ use bevy::app::{PluginGroup, PluginGroupBuilder};
 
 pub use build;
 pub use clock;
+pub use construction;
 pub use content;
 pub use economy;
 pub use fields;
@@ -52,6 +53,7 @@ impl PluginGroup for SimPlugins {
             .add(nav::NavPlugin)
             .add(fields::FieldsPlugin)
             .add(jobs::JobsPlugin)
+            .add(construction::ConstructionPlugin)
             .add(peons::PeonsPlugin)
             .add(ships::ShipsPlugin)
             .add(economy::EconomyPlugin)

@@ -200,7 +200,7 @@ pub(crate) fn apply_finished(
                     jobs.bins.remove(&entity);
                 }
             }
-            JobKind::Repair | JobKind::ClearNest => {}
+            JobKind::Repair | JobKind::ClearNest | JobKind::Build => {}
         }
     }
 }

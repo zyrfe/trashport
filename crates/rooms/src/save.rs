@@ -99,6 +99,7 @@ impl Section for RoomsSection {
                 },
                 serves: Vec::new(),
                 reachable: true,
+                kitchen: None,
                 revision: 0,
             };
             record.recompute_bounds();

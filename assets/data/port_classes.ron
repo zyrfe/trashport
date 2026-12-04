@@ -84,8 +84,16 @@
                 grant: 4000,
                 traffic_tier: 3,
                 traffic_multiplier: 1.3,
-                unlock_objects: ["shop_shelf", "display_rack"],
-                unlock_rooms: ["shop", "workshop"],
+                unlock_objects: [
+                    "shop_shelf",
+                    "display_rack",
+                    "deep_fryer",
+                    "rock_oven",
+                    "cold_store",
+                    "prep_counter",
+                    "dishwasher",
+                ],
+                unlock_rooms: ["shop", "workshop", "kitchen"],
             ),
         ),
         (

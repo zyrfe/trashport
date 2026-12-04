@@ -699,6 +699,10 @@ fn furnish(port: &mut Port, id: RoomId, kind: &str, x: i32, z: i32) {
         "workshop" => {
             port.place("research_bench", x, z, 0);
         }
+        "kitchen" => {
+            port.place("deep_fryer", x, z, 0);
+            port.place("prep_counter", x + 1, z, 0);
+        }
         other => panic!("no furnishing for {other}"),
     }
     let needs_staff = port
@@ -716,11 +720,12 @@ fn size_for(kind: &str) -> (i32, i32) {
     match kind {
         "diner" => (5, 5),
         "shop" | "lounge" => (4, 4),
+        "kitchen" => (4, 3),
         _ => (3, 3),
     }
 }
 
-const TYPES: [&str; 7] = [
+const TYPES: [&str; 8] = [
     "shop",
     "diner",
     "snack_bar",
@@ -728,6 +733,7 @@ const TYPES: [&str; 7] = [
     "staff_room",
     "lounge",
     "workshop",
+    "kitchen",
 ];
 
 #[test]
@@ -1586,4 +1592,150 @@ fn room_types_name_real_staff_roles_and_how_messy_they_get() {
     let mut messy = data.clone();
     messy.rooms[0].mess_multiplier = -1.0;
     assert!(validate(&messy).unwrap_err().contains("mess_multiplier"));
+}
+
+// ---------------------------------------------------------------------------
+// Back kitchens
+
+/// A diner at (10, 10)-(14, 14) with a counter and two tables but no
+/// cooker, and a kitchen of 4 by 3 north of it at (10, 7)-(13, 9), open to
+/// it along the shared edge. Returns (diner, kitchen).
+fn diner_and_kitchen(port: &mut Port) -> (RoomId, RoomId) {
+    let diner = port.designate(rect(10, 10, 14, 14), "diner");
+    port.place("service_counter", 10, 10, 0);
+    port.place("table_set", 10, 12, 0);
+    port.place("table_set", 13, 12, 0);
+    let kitchen = port.designate(rect(10, 7, 13, 9), "kitchen");
+    (diner, kitchen)
+}
+
+#[test]
+fn a_working_kitchen_next_door_cooks_for_a_diner_with_no_cooker() {
+    let mut port = Port::new();
+    let (diner, kitchen) = diner_and_kitchen(&mut port);
+    assert_eq!(port.record(diner).kitchen(), Some(kitchen));
+    assert_eq!(port.component::<RoomStats>(diner).kitchen, Some(kitchen));
+    assert_eq!(port.rooms().supplied_by(kitchen).collect::<Vec<_>>(), [diner]);
+    // The kitchen has nothing yet: the diner waits on it, and leaves the
+    // cook to the kitchen's own checklist.
+    assert_eq!(port.problems(diner), [RoomProblem::KitchenNotWorking]);
+    assert_eq!(port.messages(diner), ["The kitchen next door is not working"]);
+    assert!(port.rooms().kitchen_for(diner).is_none());
+
+    furnish(&mut port, kitchen, "kitchen", 10, 7);
+    assert!(port.record(kitchen).is_working(), "{:?}", port.problems(kitchen));
+    assert_eq!(port.problems(diner), [], "the kitchen's cooker and cook count");
+    assert!(port.record(diner).is_working());
+    assert_eq!(port.rooms().kitchen_for(diner).map(|k| k.id()), Some(kitchen));
+    assert_eq!(port.rooms().order_rooms(kitchen), [diner]);
+    assert_eq!(port.rooms().order_rooms(diner), [diner]);
+    // The kitchen is staff only and serves nobody itself.
+    assert!(!RoomNeed::ALL.iter().any(|&need| port.rooms().working(need).any(|r| r.id() == kitchen)));
+
+    // The kitchen's cook goes: both stop working.
+    port.changes();
+    port.staff(kitchen, 0);
+    assert!(!port.record(kitchen).is_working());
+    assert_eq!(port.problems(diner), [RoomProblem::KitchenNotWorking]);
+    assert!(port.changes().contains(&(diner, RoomChange::StoppedWorking)));
+}
+
+#[test]
+fn a_diner_with_its_own_cooker_works_without_its_kitchen() {
+    let mut port = Port::new();
+    let (diner, kitchen) = diner_and_kitchen(&mut port);
+    port.place("grill_unit", 12, 10, 0);
+    assert_eq!(
+        port.messages(diner),
+        ["No cook assigned"],
+        "with a cooker of its own it needs its own cook while the kitchen is shut"
+    );
+    port.staff(diner, 1);
+    assert!(port.record(diner).is_working());
+    assert_eq!(port.record(diner).kitchen(), Some(kitchen));
+}
+
+#[test]
+fn a_solid_wall_between_them_cuts_the_kitchen_off_and_a_doorway_joins_it() {
+    let mut port = Port::new();
+    let (diner, kitchen) = diner_and_kitchen(&mut port);
+    furnish(&mut port, kitchen, "kitchen", 10, 7);
+    assert!(port.record(diner).is_working());
+    let shared = WallRun {
+        start: Vertex::new(10, 10, 0),
+        axis: protocol::coords::EdgeAxis::X,
+        len: 4,
+    };
+    port.walls(shared);
+    assert_eq!(port.record(diner).kitchen(), None);
+    assert!(port.rooms().supplied_by(kitchen).next().is_none());
+    assert!(port.problems(diner).iter().any(missing("cooker")));
+    // Cut a pass through the wall: a doorway in place of one panel.
+    let pass = WallRun {
+        start: Vertex::new(11, 10, 0),
+        axis: protocol::coords::EdgeAxis::X,
+        len: 1,
+    };
+    port.build(BuildCommand::RemoveWalls { run: pass });
+    port.build(BuildCommand::PlaceWalls {
+        run: WallRun {
+            start: Vertex::new(11, 10, 0),
+            axis: protocol::coords::EdgeAxis::X,
+            len: 1,
+        },
+        wall: WallId::DOORWAY,
+    });
+    assert_eq!(port.record(diner).kitchen(), Some(kitchen), "a doorway is a pass");
+    assert!(port.record(diner).is_working(), "{:?}", port.problems(diner));
+}
+
+#[test]
+fn undesignating_or_retyping_the_kitchen_leaves_the_diner_short() {
+    let mut port = Port::new();
+    let (diner, kitchen) = diner_and_kitchen(&mut port);
+    furnish(&mut port, kitchen, "kitchen", 10, 7);
+    assert!(port.record(diner).is_working());
+
+    assert_eq!(
+        port.room(RoomCommand::SetType {
+            room: kitchen,
+            kind: "workshop".into(),
+        }),
+        None
+    );
+    assert_eq!(port.record(diner).kitchen(), None);
+    assert!(port.problems(diner).iter().any(missing("cooker")));
+
+    assert_eq!(
+        port.room(RoomCommand::SetType {
+            room: kitchen,
+            kind: "kitchen".into(),
+        }),
+        None
+    );
+    assert_eq!(port.record(diner).kitchen(), Some(kitchen));
+    port.staff(kitchen, 1);
+    assert!(port.record(diner).is_working(), "{:?}", port.problems(diner));
+
+    assert_eq!(port.room(RoomCommand::Delete { room: kitchen }), None);
+    assert_eq!(port.record(diner).kitchen(), None);
+    assert!(port.problems(diner).iter().any(missing("cooker")));
+}
+
+#[test]
+fn a_kitchen_designated_after_the_diner_links_up_and_sales_book_to_the_diner() {
+    let mut port = Port::new();
+    let diner = port.designate(rect(10, 10, 14, 14), "diner");
+    let kitchen = port.designate(rect(10, 7, 13, 9), "kitchen");
+    assert_eq!(port.record(diner).kitchen(), Some(kitchen));
+    let fryer = port.place("deep_fryer", 10, 7, 0);
+    port.place("prep_counter", 11, 7, 0);
+    assert_eq!(port.rooms().room_of_object(fryer), Some(kitchen));
+    assert_eq!(
+        port.rooms().books_for(fryer, Some(TilePos::new(11, 11, 0))),
+        Some(diner)
+    );
+    assert_eq!(port.rooms().books_for(fryer, None), Some(diner));
+    let counter = port.place("service_counter", 10, 10, 0);
+    assert_eq!(port.rooms().books_for(counter, None), Some(diner));
 }

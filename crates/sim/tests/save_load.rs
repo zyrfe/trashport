@@ -111,7 +111,11 @@ fn order_stock(app: &mut App) {
     if let Some((object, slot)) = slots.first().copied() {
         command(
             app,
-            sim::protocol::economy::EconomyCommand::RestockNow { object, slot },
+            sim::protocol::economy::EconomyCommand::RestockNow {
+                object,
+                slot,
+                units: None,
+            },
         );
     }
 }

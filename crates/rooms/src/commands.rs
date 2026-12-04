@@ -18,6 +18,7 @@ use std::fmt;
 
 use bevy::prelude::*;
 use bevy_replicon::prelude::*;
+use build::Blueprints;
 use grid::Grid;
 use protocol::coords::{Level, TilePos, TileRect};
 use protocol::defs::GameData;
@@ -124,6 +125,9 @@ pub struct RoomPlan {
 /// Everything validation reads.
 pub struct RoomContext<'a> {
     pub grid: &'a Grid,
+    /// Floor laid out but not yet built counts as floor: a room can be
+    /// designated on it straight away.
+    pub plans: Option<&'a Blueprints>,
     pub site: &'a Site,
     pub data: &'a GameData,
     pub map: &'a RoomMap,
@@ -135,6 +139,7 @@ impl<'a> RoomContext<'a> {
     pub fn from_world(world: &'a World) -> Option<Self> {
         Some(Self {
             grid: world.get_resource::<Grid>()?,
+            plans: world.get_resource::<Blueprints>(),
             site: world.get_resource::<Site>()?,
             data: world.get_resource::<GameData>()?,
             map: world.get_resource::<RoomMap>()?,
@@ -159,11 +164,21 @@ impl<'a> RoomContext<'a> {
     }
 }
 
-/// Whether `tile` can join a room: inside the site, floored, and in no room
-/// but `joining`. For the client's ghost preview of the room tool, which
-/// can run it against its mirrored grid and room map.
+/// Whether `tile` has floor or will have once its blueprints are built.
+/// Floor marked to come up does not count.
+pub fn floored(grid: &Grid, plans: Option<&Blueprints>, tile: TilePos) -> bool {
+    plans
+        .and_then(|plans| plans.floor(tile))
+        .map_or_else(|| grid.has_floor(tile), |(floor, _)| !floor.is_none())
+}
+
+/// Whether `tile` can join a room: inside the site, floored (or about to
+/// be, see [`floored`]), and in no room but `joining`. For the client's
+/// ghost preview of the room tool, which can run it against its mirrored
+/// grid and room map.
 pub fn check_tile(
     grid: &Grid,
+    plans: Option<&Blueprints>,
     site: &Site,
     map: &RoomMap,
     tile: TilePos,
@@ -172,7 +187,7 @@ pub fn check_tile(
     if !site.contains(tile) {
         return Err(RoomRejection::OutOfBounds);
     }
-    if !grid.has_floor(tile) {
+    if !floored(grid, plans, tile) {
         return Err(RoomRejection::NeedsFloor(1));
     }
     match map.at(tile) {
@@ -346,7 +361,7 @@ fn claimable(
             Some(id) => return Err(RoomRejection::Overlaps(ctx.room_name(id))),
             None => {}
         }
-        if !ctx.grid.has_floor(tile) {
+        if !floored(ctx.grid, ctx.plans, tile) {
             bare += 1;
         }
         tiles.push(tile);
@@ -512,6 +527,7 @@ pub fn apply_plan(world: &mut World, plan: &RoomPlan, owner: Option<PlayerId>) -
                 inputs: RoomInputs::default(),
                 serves: Vec::new(),
                 reachable: true,
+                kitchen: None,
                 revision: 0,
             };
             record.recompute_bounds();

@@ -95,6 +95,9 @@ struct Args {
     /// cabinet, a found nest) once the demo stands, for screenshots.
     #[arg(long)]
     demo_mess: bool,
+    /// Build at once instead of by technicians, for testing.
+    #[arg(long)]
+    instant_build: bool,
     /// Ask for a game speed once connected: 0 (pause), 1, 2 or 3.
     #[arg(long, value_parser = devtools::parse_speed)]
     speed: Option<GameSpeed>,
@@ -377,6 +380,7 @@ fn main() -> AppExit {
                 mess: args.demo_mess,
                 promenade: args.demo_promenade,
                 crowd: args.demo_crowd.unwrap_or(0),
+                instant_build: args.instant_build,
             };
             // A new game starts with the inherited station and the guide;
             // the demos build their own port on an empty lot, guideless.
@@ -415,7 +419,13 @@ fn main() -> AppExit {
                     saves: args.saves.clone(),
                     ..Default::default()
                 };
-                ServerHandle::spawn_game(options, game, |_| {}).map(Hosted::Plain)
+                let instant = args.instant_build;
+                ServerHandle::spawn_game(options, game, move |app| {
+                    if instant {
+                        app.insert_resource(sim::build::Construction::Instant);
+                    }
+                })
+                .map(Hosted::Plain)
             } else {
                 DevServer::spawn_scenario(options, modes, scenario).map(Hosted::Dev)
             };

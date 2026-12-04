@@ -1295,6 +1295,7 @@ fn main_screen(p: &mut ChildSpawnerCommands, model: &MenuModel) {
         false,
     );
     item(p, "Quit", None, MenuButton::Quit, false, false, false);
+    crate::audio::controls(p);
     p.spawn(text_colored(
         "\u{2191}\u{2193} choose \u{00B7} Enter go \u{00B7} Esc back",
         12.5,
@@ -1585,6 +1586,7 @@ fn pause_screen(p: &mut ChildSpawnerCommands, model: &MenuModel) {
         p.spawn(text_colored(refusal.clone(), 14.0, 700, BAD));
     }
     item(p, "Resume", None, MenuButton::Resume, true, true, false);
+    crate::audio::controls(p);
     if model.is_host {
         p.spawn(divider());
         p.spawn((

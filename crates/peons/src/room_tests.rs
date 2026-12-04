@@ -1592,3 +1592,145 @@ fn a_meal_paid_for_and_never_eaten_is_refunded() {
         assert_eq!(books.spoilage > Money::ZERO, started);
     }
 }
+
+// ---------------------------------------------------------------------------
+// Back kitchens
+
+/// A diner at x 20..=26, z 12..=19, open to the south and north, with a
+/// counter and two tables but no cooker; behind it, a back kitchen at x
+/// 20..=24, z 8..=11, open to the diner: a deep fryer, a prep counter and a
+/// cold store. Returns the diner, the kitchen, the fryer and the counter.
+fn diner_with_kitchen(port: &mut Port) -> (RoomId, RoomId, Entity, Entity) {
+    let diner = port.bay(
+        "diner",
+        rect(20, 12, 26, 19),
+        &[Side::South, Side::North],
+        None,
+    );
+    let counter = port.place("service_counter", 20, 16, 0);
+    port.place("table_set", 23, 13, 0);
+    port.place("table_set", 23, 17, 0);
+    let kitchen = port.bay("kitchen", rect(20, 8, 24, 11), &[Side::South], None);
+    // In the middle of the floor, so the cook can reach it from either side.
+    let fryer = port.place("deep_fryer", 21, 9, 0);
+    port.place("prep_counter", 23, 9, 0);
+    port.place("cold_store", 23, 11, 0);
+    port.stock_all();
+    (diner, kitchen, fryer, counter)
+}
+
+fn ledger_of(port: &Port, room: RoomId) -> protocol::economy::RoomPeriod {
+    let entity = port.world().resource::<Rooms>().entity(room).unwrap();
+    port.world()
+        .get::<protocol::economy::RoomLedger>(entity)
+        .unwrap()
+        .all_time
+        .clone()
+}
+
+#[test]
+fn a_back_kitchen_cooks_for_the_diner_next_door() {
+    let mut port = Port::new();
+    concourse(&mut port);
+    let (diner, kitchen, fryer, counter) = diner_with_kitchen(&mut port);
+    assert!(!port.working(diner), "the kitchen has no cook yet");
+    // The new cook goes to the kitchen, not the diner.
+    let cook = cook_at(&mut port, fryer);
+    assert_eq!(port.member(cook).room, Some(kitchen));
+    port.run(10);
+    assert!(port.working(kitchen), "{:?}", port.status(kitchen));
+    assert!(port.working(diner), "{:?}", port.status(diner));
+
+    // No clerk: the kitchen's cook comes through to take orders.
+    let hungry: Vec<Entity> = (0..3)
+        .map(|_| port.passenger(needs(|n| n.hunger = 90)))
+        .collect();
+    let mut cook_served = false;
+    port.run_until(4000, "all three fed", |port| {
+        cook_served |= port
+            .life()
+            .counters
+            .get(&counter)
+            .is_some_and(|s| s.staff == cook && s.role == StaffRole::Cook);
+        port.life().stats.meals_eaten_seated == 3
+    });
+    assert!(cook_served, "the cook came through to the diner's counter");
+    let stats = port.life().stats.clone();
+    assert_eq!(
+        (stats.meals_ordered, stats.meals_cooked, stats.meals_served),
+        (3, 3, 3)
+    );
+    for sale in &port.sold {
+        assert_eq!(sale.object, fryer, "meals come out of the kitchen");
+    }
+    for &peon in &hungry {
+        assert!(port.status_of(peon).needs.hunger < 45);
+    }
+    // The diner takes the money; the kitchen sold nothing itself.
+    port.run(2);
+    let books = ledger_of(&port, diner);
+    assert_eq!(books.units_sold, 3);
+    assert!(books.revenue > Money::ZERO);
+    assert_eq!(ledger_of(&port, kitchen).units_sold, 0);
+    port.recall_all(800);
+    assert!(port.life().kitchens.is_empty());
+}
+
+#[test]
+fn with_a_clerk_in_the_diner_the_kitchens_cook_stays_at_the_fryer() {
+    let mut port = Port::new();
+    concourse(&mut port);
+    let (diner, _, fryer, counter) = diner_with_kitchen(&mut port);
+    let cook = cook_at(&mut port, fryer);
+    let clerk = clerk_in(&mut port, diner, counter);
+    let customers: Vec<Entity> = (0..3)
+        .map(|_| port.passenger(needs(|n| n.hunger = 90)))
+        .collect();
+    port.run_until(3000, "three meals", |port| {
+        assert!(
+            matches!(
+                port.task(cook),
+                Some(Task::GoPost {
+                    station: Station::Kitchen,
+                    ..
+                } | Task::Serve {
+                    station: Station::Kitchen,
+                    ..
+                } | Task::Think)
+            ),
+            "the cook keeps to the kitchen: {:?}",
+            port.task(cook)
+        );
+        if let Some(server) = port.life().counters.get(&counter) {
+            assert_eq!(server.staff, clerk);
+        }
+        port.life().stats.meals_eaten_seated == 3
+    });
+    for peon in customers {
+        assert!(port.status_of(peon).needs.hunger < 45);
+    }
+}
+
+#[test]
+fn a_kitchen_without_a_cook_turns_the_diners_customers_away() {
+    let mut port = Port::new();
+    concourse(&mut port);
+    let (diner, kitchen, _, _) = diner_with_kitchen(&mut port);
+    port.run(20);
+    assert_eq!(
+        port.status(diner).problems,
+        [protocol::rooms::RoomProblem::KitchenNotWorking]
+    );
+    assert!(!port.working(kitchen));
+    let peon = port.passenger(needs(|n| n.hunger = 90));
+    port.run(300);
+    assert_eq!(port.life().stats.meals_ordered, 0);
+    assert_ne!(
+        port.task(peon).and_then(|t| match t {
+            Task::Visit { room, .. } => Some(room),
+            _ => None,
+        }),
+        Some(diner),
+        "a diner that is not working takes nobody"
+    );
+}

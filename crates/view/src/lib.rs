@@ -17,6 +17,8 @@
 //! `GameClock` directly, so it moves every frame.
 
 pub mod batch;
+pub mod blueprints;
+pub mod carried;
 pub mod characters;
 pub mod clock;
 pub mod environment;
@@ -62,6 +64,7 @@ pub struct ViewPlugin;
 
 impl Plugin for ViewPlugin {
     fn build(&self, app: &mut App) {
+        carried::register(app);
         bevy::asset::embedded_asset!(app, "shaders/surface.wesl");
         bevy::asset::embedded_asset!(app, "shaders/cut.wesl");
         bevy::asset::embedded_asset!(app, "shaders/cut_prepass.wesl");
@@ -99,6 +102,8 @@ impl Plugin for ViewPlugin {
             .add_observer(reach::queue_inserted_object)
             .add_observer(reach::queue_discarded_object)
             .add_observer(objects::add_object_visual)
+            .add_observer(blueprints::add_blueprint_visual)
+            .init_resource::<blueprints::BlueprintAssets>()
             .add_observer(peons::add_peon_visual)
             .add_observer(ships::add_ship_visual)
             .add_observer(pests::add_nest_visual)
@@ -120,6 +125,7 @@ impl Plugin for ViewPlugin {
                         .after(surface::setup_surfaces)
                         .after(parts::extract_parts),
                     parts::extract_parts,
+                    blueprints::draw_blueprint_models.after(parts::extract_parts),
                     pests::update_nests,
                     reach::update_reachability,
                     (

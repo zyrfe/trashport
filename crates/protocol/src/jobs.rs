@@ -28,21 +28,28 @@ pub enum JobKind {
     Repair,
     /// Clear out a pest nest.
     ClearNest,
+    /// Carry out a blueprint: lay a floor, raise a wall, put an object
+    /// together, or take one apart. See the `construction` crate.
+    Build,
 }
 
 impl JobKind {
-    pub const ALL: [JobKind; 4] = [
+    /// How many kinds there are, for per-kind arrays.
+    pub const COUNT: usize = 5;
+
+    pub const ALL: [JobKind; JobKind::COUNT] = [
         JobKind::CleanTile,
         JobKind::EmptyBin,
         JobKind::Repair,
         JobKind::ClearNest,
+        JobKind::Build,
     ];
 
-    /// The staff role that does this work. Repairs are the technician's;
-    /// everything else is the janitor's.
+    /// The staff role that does this work. Repairs and building are the
+    /// technician's; everything else is the janitor's.
     pub fn role(self) -> StaffRole {
         match self {
-            JobKind::Repair => StaffRole::Technician,
+            JobKind::Repair | JobKind::Build => StaffRole::Technician,
             JobKind::CleanTile | JobKind::EmptyBin | JobKind::ClearNest => StaffRole::Janitor,
         }
     }
@@ -54,6 +61,7 @@ impl JobKind {
             JobKind::EmptyBin => 1,
             JobKind::Repair => 2,
             JobKind::ClearNest => 3,
+            JobKind::Build => 4,
         }
     }
 
@@ -63,6 +71,7 @@ impl JobKind {
             JobKind::EmptyBin => "Emptying bin",
             JobKind::Repair => "Repairing",
             JobKind::ClearNest => "Clearing nest",
+            JobKind::Build => "Building",
         }
     }
 }
@@ -77,7 +86,7 @@ impl JobKind {
 pub enum StaffRole {
     /// Cleans grime and litter, empties bins, clears nests.
     Janitor,
-    /// Repairs wear and breakdowns.
+    /// Repairs wear and breakdowns, and builds what the player lays out.
     Technician,
     /// Serves customers at a counter: shops, snack bars, diners.
     Clerk,
@@ -207,17 +216,28 @@ pub struct JobKindSummary {
 
 /// The job board at a glance, for the UI. A replicated resource owned by the
 /// server; individual jobs are not replicated.
-#[derive(Resource, Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Resource, Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct JobSummary {
-    /// Indexed like [`JobKind::ALL`].
-    pub kinds: [JobKindSummary; 4],
+    /// Indexed like [`JobKind::ALL`]. A list rather than an array so a save
+    /// written before a kind was added still loads; read it with
+    /// [`JobSummary::kind`], which treats a missing kind as empty.
+    pub kinds: Vec<JobKindSummary>,
     /// Jobs finished since the game started.
     pub done: u64,
 }
 
+impl Default for JobSummary {
+    fn default() -> Self {
+        Self {
+            kinds: vec![JobKindSummary::default(); JobKind::COUNT],
+            done: 0,
+        }
+    }
+}
+
 impl JobSummary {
-    pub fn kind(&self, kind: JobKind) -> &JobKindSummary {
-        &self.kinds[kind.index()]
+    pub fn kind(&self, kind: JobKind) -> JobKindSummary {
+        self.kinds.get(kind.index()).copied().unwrap_or_default()
     }
 
     pub fn open(&self) -> u32 {

@@ -204,6 +204,46 @@ fn minus_lowers_the_second_slot() {
 }
 
 #[test]
+fn dragging_the_price_slider_sends_a_snapped_price() {
+    use bevy::ui_widgets::{SliderRange, SliderValue, ValueChange};
+    use crate::price_slider::PriceSlider;
+
+    let mut app = app();
+    let cabinet = spawn_cabinet(&mut app);
+    select(&mut app, Some(cabinet));
+    app.update();
+    let slider = find::<PriceSlider>(&mut app, |s| s.0 == StepTarget::Slot(0));
+    // The track runs to twice the fair price and the thumb sits at the price.
+    let fair = app
+        .world()
+        .resource::<GameData>()
+        .good("sludge_fizz")
+        .unwrap()
+        .fair_price;
+    let range = *app.world().get::<SliderRange>(slider).unwrap();
+    assert_eq!(range.end(), (fair.0 * 2) as f32);
+    assert_eq!(app.world().get::<SliderValue>(slider).unwrap().0, 240.0);
+
+    app.world_mut().trigger(ValueChange {
+        source: slider,
+        value: 318.4_f32,
+        is_final: false,
+    });
+    app.update();
+    assert_eq!(
+        sent(&mut app),
+        [EconomyCommand::SetPrice {
+            object: ORIGIN,
+            slot: 0,
+            price: Money::hundredths(320),
+        }]
+    );
+    // The slider follows the price just sent, before the server answers.
+    app.update();
+    assert_eq!(app.world().get::<SliderValue>(slider).unwrap().0, 320.0);
+}
+
+#[test]
 fn auto_restock_toggle_and_restock_now() {
     let mut app = app();
     let cabinet = spawn_cabinet(&mut app);
@@ -226,7 +266,8 @@ fn auto_restock_toggle_and_restock_now() {
         sent(&mut app),
         [EconomyCommand::RestockNow {
             object: ORIGIN,
-            slot: 0
+            slot: 0,
+            units: None,
         }]
     );
 }
@@ -374,6 +415,8 @@ fn staff_app(balance: Money) -> App {
             unpaid: false,
         })
         .init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<buildtools::Carry>()
+        .init_resource::<Selection>()
         .add_message::<StaffCommand>()
         .add_observer(staff::on_staff_activate)
         .add_systems(Startup, |mut commands: Commands| {
@@ -428,22 +471,69 @@ fn staff_panel_shown(app: &mut App) -> bool {
 }
 
 #[test]
-fn hire_buttons_send_hire_for_their_role() {
+fn a_hire_card_puts_the_new_hire_on_the_cursor_and_closes_the_panel() {
+    use buildtools::{Carry, Held};
     let mut app = staff_app(Money::credits(5_000));
     click::<HireButton>(&mut app, |b| b.0 == StaffRole::Technician);
+    // Nothing sent and nothing paid until they are set down in the world.
+    assert!(staff_sent(&mut app).is_empty());
     assert_eq!(
-        staff_sent(&mut app),
-        [StaffCommand::Hire {
-            role: StaffRole::Technician
-        }]
+        app.world().resource::<Carry>().held,
+        Some(Held::Hire(StaffRole::Technician))
     );
+    assert!(!app.world().resource::<StaffPanelState>().open);
+    assert!(!staff_panel_shown(&mut app));
+    // Another card swaps who is carried.
+    app.world_mut().resource_mut::<StaffPanelState>().open = true;
+    app.update();
     click::<HireButton>(&mut app, |b| b.0 == StaffRole::Janitor);
     assert_eq!(
-        staff_sent(&mut app),
-        [StaffCommand::Hire {
-            role: StaffRole::Janitor
-        }]
+        app.world().resource::<Carry>().held,
+        Some(Held::Hire(StaffRole::Janitor))
     );
+    assert!(staff_sent(&mut app).is_empty());
+}
+
+#[test]
+fn pick_up_carries_the_selected_staff_member() {
+    use buildtools::{Carry, Held};
+    use protocol::peons::StaffMember;
+    let mut app = staff_app(Money::credits(5_000));
+    let member = |state| StaffMember {
+        id: StaffId(7),
+        role: StaffRole::Janitor,
+        state,
+        job: None,
+        wage: Money::credits(120),
+        fatigue: 10,
+        hired_day: 1,
+        room: None,
+    };
+    let peon = app.world_mut().spawn(member(StaffState::Working)).id();
+    let button = app.world_mut().spawn(staff::PickUpButton).id();
+    // Nothing selected: nothing to pick up.
+    app.world_mut().trigger(Activate { entity: button });
+    assert_eq!(app.world().resource::<Carry>().held, None);
+    app.world_mut().resource_mut::<Selection>().entity = Some(peon);
+    app.world_mut().trigger(Activate { entity: button });
+    assert_eq!(
+        *app.world().resource::<Carry>(),
+        Carry {
+            held: Some(Held::Staff {
+                peon,
+                id: StaffId(7)
+            }),
+            dragging: false,
+        }
+    );
+    assert!(staff_sent(&mut app).is_empty());
+    // Someone on their way out cannot be.
+    app.world_mut().resource_mut::<Carry>().cancel();
+    app.world_mut()
+        .entity_mut(peon)
+        .insert(member(StaffState::Leaving));
+    app.world_mut().trigger(Activate { entity: button });
+    assert_eq!(app.world().resource::<Carry>().held, None);
 }
 
 #[test]
@@ -459,6 +549,7 @@ fn hiring_is_greyed_out_when_the_fee_is_too_much() {
     assert!(disabled.contains(&(StaffRole::Technician, true)));
     click::<HireButton>(&mut app, |b| b.0 == StaffRole::Technician);
     assert!(staff_sent(&mut app).is_empty());
+    assert_eq!(app.world().resource::<buildtools::Carry>().held, None);
 }
 
 #[test]

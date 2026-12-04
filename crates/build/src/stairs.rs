@@ -144,9 +144,9 @@ impl BuildContext<'_> {
     pub fn stairs_on(&self, tile: TilePos) -> Option<StairsRef> {
         [ObjectLayer::Standard, ObjectLayer::Ground]
             .into_iter()
-            .filter_map(|layer| self.objects.at(tile, layer))
+            .filter_map(|layer| self.object_at(tile, layer))
             .find_map(|entity| {
-                let object = self.objects.get(entity)?;
+                let object = self.object(entity)?;
                 self.is_stairs(object).then(|| StairsRef {
                     entity,
                     layout: StairsLayout::of(object),
@@ -220,7 +220,7 @@ impl BuildContext<'_> {
             || edge
                 .tiles()
                 .into_iter()
-                .any(|tile| self.grid.has_floor(tile) || self.stairs_below(tile).is_some())
+                .any(|tile| self.has_floor(tile) || self.stairs_below(tile).is_some())
     }
 }
 
@@ -242,7 +242,7 @@ pub fn check_stairs_placement(
         if !ctx.site.contains(entry) {
             return Err(StairsRejection::FootOutside.into());
         }
-        if entry.level > 0 && !ctx.grid.has_floor(entry) {
+        if entry.level > 0 && !ctx.has_floor(entry) {
             return Err(StairsRejection::FootNoFloor.into());
         }
         if let Some(name) = blocker_at(ctx, entry) {
@@ -257,7 +257,7 @@ pub fn check_stairs_placement(
         if !ctx.site.contains(landing) {
             return Err(StairsRejection::TopOutside.into());
         }
-        if !ctx.grid.has_floor(landing) {
+        if !ctx.has_floor(landing) {
             return Err(StairsRejection::TopNoFloor.into());
         }
         if let Some(name) = blocker_at(ctx, landing) {
@@ -274,13 +274,13 @@ pub fn check_stairs_placement(
         if !ctx.site.contains(tile) {
             return Err(BuildRejection::OutOfBounds);
         }
-        if let Some(entity) = ctx.objects.top_at(tile) {
+        if let Some(entity) = ctx.top_object_at(tile) {
             return Err(StairsRejection::StairwellObject(ctx.object_name(entity)).into());
         }
-        if !ctx.grid.has_floor(tile) {
+        if !ctx.has_floor(tile) {
             continue;
         }
-        if ctx.site.has_level(tile.level + 1) && ctx.grid.has_floor(tile.with_level(tile.level + 1))
+        if ctx.site.has_level(tile.level + 1) && ctx.has_floor(tile.with_level(tile.level + 1))
         {
             return Err(StairsRejection::StairwellHoldsFloor.into());
         }
@@ -294,7 +294,7 @@ pub fn check_stairs_placement(
         level: top,
         ..footprint
     };
-    if above.interior_edges().any(|edge| ctx.grid.has_wall(edge)) {
+    if above.interior_edges().any(|edge| ctx.has_wall(edge)) {
         return Err(StairsRejection::StairwellWall.into());
     }
     // A doorway upstairs may stand across the top, but not open onto the
@@ -317,11 +317,11 @@ pub fn check_stairs_placement(
 pub fn check_stairs_removal(ctx: &BuildContext, stairs: StairsRef) -> Result<(), BuildRejection> {
     for tile in stairs.layout.stairwell() {
         for edge in tile.edges() {
-            if !ctx.grid.has_wall(edge) {
+            if !ctx.has_wall(edge) {
                 continue;
             }
             let held = edge.tiles().into_iter().any(|side| {
-                ctx.grid.has_floor(side)
+                ctx.has_floor(side)
                     || ctx
                         .stairs_below(side)
                         .is_some_and(|other| other.entity != stairs.entity)
@@ -338,10 +338,9 @@ pub fn check_stairs_removal(ctx: &BuildContext, stairs: StairsRef) -> Result<(),
 pub(crate) fn blocker_at(ctx: &BuildContext, tile: TilePos) -> Option<String> {
     [ObjectLayer::Standard, ObjectLayer::Ground]
         .into_iter()
-        .filter_map(|layer| ctx.objects.at(tile, layer))
+        .filter_map(|layer| ctx.object_at(tile, layer))
         .find(|&entity| {
-            ctx.objects
-                .get(entity)
+            ctx.object(entity)
                 .is_some_and(|object| ctx.blocks_movement(object))
         })
         .map(|entity| ctx.object_name(entity))

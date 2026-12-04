@@ -1,0 +1,8 @@
+(
+    id: "dishwasher",
+    category: "props",
+    bounds: (min: (-0.4842, 0.0, -0.395), max: (0.48, 2.0061, 0.484)),
+    sockets: {},
+    animations: [],
+    triangles: 3946,
+)

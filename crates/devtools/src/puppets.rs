@@ -300,6 +300,9 @@ pub struct DevServerModes {
     pub promenade: bool,
     /// `--demo-crowd <n>`: [`CrowdPlugin`] with this many walkers.
     pub crowd: u32,
+    /// `--instant-build`: build at once, without technicians, as the demos
+    /// always do.
+    pub instant_build: bool,
 }
 
 impl DevServerModes {
@@ -437,6 +440,16 @@ impl DevServer {
                     if scenario.guide { " with the guide" } else { "" }
                 );
                 app.insert_resource(scenario);
+                // The demos build their port in an instant; any other
+                // scenario run is built by technicians, as a game is.
+                let scripted = modes.demo
+                    || modes.promenade
+                    || modes.puppets
+                    || modes.crowd > 0
+                    || modes.instant_build;
+                if !scripted {
+                    app.insert_resource(sim::build::Construction::Staffed);
+                }
                 if modes.puppets || modes.crowd > 0 {
                     app.add_plugins(PuppetsPlugin);
                 }

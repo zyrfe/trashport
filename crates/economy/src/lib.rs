@@ -9,6 +9,9 @@
 //! - **Building** is charged through the `build` crate's hooks: a
 //!   [`BuildRequest`] the wallet cannot cover is refused, and a
 //!   [`BuildApplied`] is charged. Bulldozing refunds [`tuning::REFUND_PERCENT`].
+//!   With staffed construction money moves when the work is ordered, not
+//!   when a technician finishes it; calling off a blueprint before it is
+//!   built refunds all it cost.
 //! - **Rooms** are charged the same way through the `rooms` crate's hooks:
 //!   a [`RoomRequest`] whose designation cost the wallet cannot cover is
 //!   refused, and a [`RoomApplied`] is charged, booked under `rooms`.
@@ -177,8 +180,7 @@ pub fn factor(modifiers: Option<&Modifiers>, key: Factor) -> f64 {
 /// [`Factor::WholesaleCost`], rounded to the hundredth. Orders are paid at
 /// it and sales book it as their cost of goods.
 pub fn unit_cost(good: &GoodDef, modifiers: Option<&Modifiers>) -> Money {
-    good.wholesale
-        .scaled(factor(modifiers, Factor::WholesaleCost))
+    good.order_cost(modifiers)
 }
 
 /// Ticks from ordering to delivery: [`tuning::DELIVERY_TICKS`] times
@@ -385,6 +387,8 @@ pub enum OrderError {
     AlreadyOrdered,
     /// The slot is full.
     Full,
+    /// The order was for nothing.
+    Nothing,
     /// The wallet cannot cover the order's cost.
     CannotAfford(Money),
 }
@@ -394,6 +398,7 @@ impl std::fmt::Display for OrderError {
         match self {
             OrderError::AlreadyOrdered => write!(f, "An order is already on its way"),
             OrderError::Full => write!(f, "Already full"),
+            OrderError::Nothing => write!(f, "Nothing to order"),
             OrderError::CannotAfford(cost) => write!(f, "Not enough money: the order costs {cost}"),
         }
     }
@@ -411,10 +416,27 @@ pub fn place_order(
     ledger: &mut Ledger,
     modifiers: Option<&Modifiers>,
 ) -> Result<Money, OrderError> {
+    place_order_of(slot, good, u32::MAX, now, wallet, ledger, modifiers)
+}
+
+/// Like [`place_order`], for at most `units`: an order larger than the room
+/// left in the slot orders only what fits.
+pub fn place_order_of(
+    slot: &mut StockSlot,
+    good: &GoodDef,
+    units: u32,
+    now: u64,
+    wallet: &mut Wallet,
+    ledger: &mut Ledger,
+    modifiers: Option<&Modifiers>,
+) -> Result<Money, OrderError> {
     if slot.incoming > 0 {
         return Err(OrderError::AlreadyOrdered);
     }
-    let units = slot.shortfall();
+    if units == 0 {
+        return Err(OrderError::Nothing);
+    }
+    let units = slot.shortfall().min(units);
     if units == 0 {
         return Err(OrderError::Full);
     }
@@ -707,6 +729,7 @@ impl Till<'_> {
         self.booked.write(SaleBooked {
             buyer: sale_at.buyer,
             object: sale_at.object,
+            at: sale_at.at,
             sale,
         });
         self.sold.write(Sold {
@@ -730,7 +753,9 @@ impl Till<'_> {
     }
 
     /// Takes back a sale made at `object` from `slot`, and tells the room
-    /// books. See [`refund`]. Returns the spoilage booked.
+    /// books, against `room` if given (the diner a back kitchen's meal was
+    /// sold in) or else the room `object` counts for. See [`refund`].
+    /// Returns the spoilage booked.
     pub fn refund(
         &mut self,
         slot: Option<&mut StockSlot>,
@@ -738,6 +763,7 @@ impl Till<'_> {
         object: Entity,
         sale: Sale,
         restock: bool,
+        room: Option<protocol::rooms::RoomId>,
     ) -> Money {
         let Some(good) = self.data.good(good).cloned() else {
             return Money::ZERO;
@@ -752,6 +778,7 @@ impl Till<'_> {
         );
         self.refunded.write(room_books::SaleRefunded {
             object,
+            room,
             sale,
             wasted,
         });
@@ -847,6 +874,8 @@ fn check_build_funds(
             BuildChange::Wall { edge, wall } if wall.is_none() => data
                 .wall(grid.wall(*edge))
                 .map_or(Money::ZERO, |def| refund_for(def.cost)),
+            // Called off before it was built: all of it back.
+            BuildChange::CancelBlueprint { refund, .. } => Money::credits(*refund),
             _ => Money::ZERO,
         })
         .sum();
@@ -1126,16 +1155,21 @@ fn receive_economy_commands(
                         stock.slots[*slot].auto_restock = *enabled;
                     }
                 }
-                EconomyCommand::RestockNow { object, slot } => {
+                EconomyCommand::RestockNow {
+                    object,
+                    slot,
+                    units,
+                } => {
                     let entity = slot_of(*object, *slot)?;
                     let mut stock = stocks.get_mut(entity).map_err(|e| e.to_string())?;
                     let slot = &mut stock.slots[*slot];
                     let good = data
                         .good(&slot.good)
                         .ok_or_else(|| format!("Unknown good `{}`", slot.good))?;
-                    place_order(
+                    place_order_of(
                         slot,
                         good,
+                        units.unwrap_or(u32::MAX),
                         clock.tick,
                         &mut wallet,
                         &mut ledger,

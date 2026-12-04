@@ -337,6 +337,14 @@ pub const COOK_COUNTER_LINGER_TICKS: u64 = 30;
 /// many are waiting to be cooked, and cooks once this many are: a grill's
 /// worth.
 pub const COOK_MAX_PENDING: usize = MEALS_PER_BATCH;
+/// Cooks in a back kitchen work faster the better it is: this much more
+/// per point of quality above the base (rooms::status::QUALITY_BASE), and
+/// slower below it. Fridges, prep counters and a dishwasher (rooms.ron), a
+/// clean floor and research all count; a fully kitted, clean kitchen cooks
+/// about half as fast again.
+pub const KITCHEN_SPEED_PER_POINT: f32 = 0.01;
+/// The slowest and fastest a back kitchen's quality makes its cooks.
+pub const KITCHEN_SPEED_RANGE: (f32, f32) = (0.8, 1.6);
 
 /// The furthest a tired staff member walks for a break, in metres, straight
 /// line: to a staff room, a bench or their locker. Further than that they

@@ -9,7 +9,9 @@
 //! - **Bulldozing.** A build command that would take floor out of the
 //!   middle of a room and leave it in pieces is refused through
 //!   [`BuildRequest`], with the same rule as shrinking a room by command.
-//!   One that takes all of a room's floor deletes the room.
+//!   One that takes all of a room's floor deletes the room. Calling off a
+//!   planned floor a room was designated on counts as taking floor out:
+//!   the tile leaves the room when its blueprint goes unbuilt.
 //! - **Objects.** Placing or removing an object marks the rooms on and
 //!   beside its footprint dirty; an object breaking or being fixed marks the
 //!   room it counts for.
@@ -22,11 +24,11 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use bevy::prelude::*;
-use build::{BuildChange, BuildRequest};
+use build::{BuildChange, BuildRequest, Blueprints};
 use grid::{Chunk, ChunkChanged, Grid, Layer};
 use nav::NavGrid;
 use net::Role;
-use protocol::build::{PlacedObject, footprint_rect};
+use protocol::build::{Blueprint, BlueprintWork, PlacedObject, footprint_rect};
 use protocol::coords::{CHUNK_AREA, ChunkKey, Edge, EdgeAxis, TilePos};
 use protocol::rooms::{RoomChange, RoomChanged, RoomId, SetRoomQuality, SetRoomStaff, Side};
 use protocol::wear::OutOfOrder;
@@ -131,10 +133,22 @@ pub(crate) fn follow_grid(
             }
         }
     }
+    lose_tiles(lost, &mut map, &mut rooms, &mut commands, &mut changed);
+}
+
+/// Takes tiles that lost their floor out of their rooms, deleting rooms
+/// left empty.
+fn lose_tiles(
+    lost: BTreeMap<RoomId, Vec<TilePos>>,
+    map: &mut RoomMap,
+    rooms: &mut Rooms,
+    commands: &mut Commands,
+    changed: &mut MessageWriter<RoomChanged>,
+) {
     for (id, tiles) in lost {
-        shape::take_tiles(&mut map, &mut rooms, id, &tiles);
+        shape::take_tiles(map, rooms, id, &tiles);
         if rooms.get(id).is_some_and(|r| r.tile_count() == 0) {
-            if let Some(record) = shape::forget_room(&mut map, &mut rooms, id) {
+            if let Some(record) = shape::forget_room(map, rooms, id) {
                 commands.entity(record.entity()).despawn();
                 changed.write(RoomChanged {
                     room: id,
@@ -145,7 +159,7 @@ pub(crate) fn follow_grid(
         }
         // Build commands cannot split a room (see `guard_floor_removal`),
         // but other changes to the grid can.
-        let loose = shape::keep_largest_part(&mut map, &mut rooms, id);
+        let loose = shape::keep_largest_part(map, rooms, id);
         if loose > 0 {
             warn!("room {} came apart; kept its largest part, let {loose} tiles go", id.0);
         }
@@ -153,19 +167,25 @@ pub(crate) fn follow_grid(
 }
 
 /// Refuses a build command that would leave a room in pieces by taking
-/// floor out of it.
+/// floor out of it, or calling off floor it was designated on.
 pub(crate) fn guard_floor_removal(
     mut request: On<BuildRequest>,
     map: Res<RoomMap>,
     rooms: Res<Rooms>,
+    plans: Res<Blueprints>,
 ) {
     let mut lost: BTreeMap<RoomId, BTreeSet<TilePos>> = BTreeMap::new();
     for change in &request.plan.changes {
-        if let BuildChange::Floor { tile, floor } = change
-            && floor.is_none()
-            && let Some(id) = map.at(*tile)
-        {
-            lost.entry(id).or_default().insert(*tile);
+        let tile = match change {
+            BuildChange::Floor { tile, floor } if floor.is_none() => *tile,
+            BuildChange::CancelBlueprint { entity, .. } => match plans.work(*entity) {
+                Some(BlueprintWork::Floor { tile, floor }) if !floor.is_none() => *tile,
+                _ => continue,
+            },
+            _ => continue,
+        };
+        if let Some(id) = map.at(tile) {
+            lost.entry(id).or_default().insert(tile);
         }
     }
     for (id, tiles) in lost {
@@ -184,6 +204,40 @@ pub(crate) fn guard_floor_removal(
             return;
         }
     }
+}
+
+/// Server: a planned floor called off before it was built takes its tile
+/// out of the room designated on it. One that was built leaves real floor
+/// behind and changes nothing here.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn planned_floor_gone(
+    remove: On<Remove<Blueprint>>,
+    role: Option<Res<Role>>,
+    blueprints: Query<&Blueprint>,
+    grid: Res<Grid>,
+    mut map: ResMut<RoomMap>,
+    mut rooms: ResMut<Rooms>,
+    mut commands: Commands,
+    mut changed: MessageWriter<RoomChanged>,
+) {
+    if !is_server(role) || map.count() == 0 {
+        return;
+    }
+    let Ok(Blueprint {
+        work: BlueprintWork::Floor { tile, floor },
+        ..
+    }) = blueprints.get(remove.entity)
+    else {
+        return;
+    };
+    if floor.is_none() || grid.has_floor(*tile) {
+        return;
+    }
+    let Some(id) = map.at(*tile) else {
+        return;
+    };
+    let lost = BTreeMap::from([(id, vec![*tile])]);
+    lose_tiles(lost, &mut map, &mut rooms, &mut commands, &mut changed);
 }
 
 fn is_server(role: Option<Res<Role>>) -> bool {

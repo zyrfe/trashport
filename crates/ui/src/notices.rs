@@ -147,6 +147,8 @@ pub(crate) struct AlertMemory {
     nests: Option<u32>,
     broken: Option<u32>,
     unpaid: Option<bool>,
+    /// Whether work was laid out with no technician to build it.
+    unbuilt: Option<bool>,
     /// When the first report arrived: what is true in the first moments
     /// (a station inherited with a broken cabinet) is taken as known.
     first_seen: Option<f32>,
@@ -163,13 +165,16 @@ pub(crate) struct AlertBanner {
 
 /// Raises a banner at the top of the screen when something new goes wrong:
 /// the first pest nest is found, more nests are found, something breaks,
-/// staff go unpaid. Values a client sees on joining are taken as known.
+/// staff go unpaid, work is laid out with no technician to build it. Values
+/// a client sees on joining are taken as known.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn raise_alerts(
     mut commands: Commands,
     time: Res<Time<Real>>,
     pests: Option<Res<protocol::pests::PestReport>>,
     wear: Option<Res<protocol::wear::WearReport>>,
     roster: Option<Res<protocol::peons::StaffRoster>>,
+    plans: Option<Res<build::Blueprints>>,
     data: Res<protocol::defs::GameData>,
     mut memory: ResMut<AlertMemory>,
     mut last: ResMut<LastAlert>,
@@ -212,6 +217,20 @@ pub(crate) fn raise_alerts(
         {
             message = Some((
                 "\u{1F527} Something broke down. A technician can fix it.".into(),
+                Color::srgba(0.42, 0.3, 0.06, 0.95),
+            ));
+        }
+    }
+    if let (Some(roster), Some(plans)) = (&roster, &plans) {
+        let builders = roster.staff.iter().any(|s| {
+            s.role == protocol::jobs::StaffRole::Technician
+                && s.state != protocol::peons::StaffState::Leaving
+        });
+        let unbuilt = !plans.is_empty() && !builders;
+        let seen = memory.unbuilt.replace(unbuilt);
+        if seen == Some(false) && unbuilt && message.is_none() {
+            message = Some((
+                "\u{1F528} Nobody to build that yet. Hire a technician from the Staff panel.".into(),
                 Color::srgba(0.42, 0.3, 0.06, 0.95),
             ));
         }

@@ -5,6 +5,7 @@ use bevy::app::{PluginGroup, PluginGroupBuilder};
 
 pub use buildtools;
 pub use camera;
+pub use sound;
 pub use ui;
 pub use view;
 
@@ -15,6 +16,7 @@ impl PluginGroup for ClientPlugins {
         PluginGroupBuilder::start::<Self>()
             .add(camera::CameraPlugin)
             .add(view::ViewPlugin)
+            .add(sound::SoundPlugin)
             .add(buildtools::BuildToolsPlugin)
             .add(ui::UiPlugin)
     }
