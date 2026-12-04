@@ -7,7 +7,7 @@
 //! is doing, in one pass over the peons ([`RoomLife::begin_tick`] and
 //! [`RoomLife::see`]). Kitchens, groups and statistics persist.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use bevy::prelude::*;
 use protocol::jobs::StaffRole;
@@ -67,6 +67,8 @@ pub struct Paid {
 pub struct Duty {
     pub clerks: u8,
     pub cooks: u8,
+    #[serde(default)]
+    pub researchers: u8,
 }
 
 /// What a group of passengers last chose to do together.
@@ -145,8 +147,12 @@ pub struct RoomLife {
     pub counters: HashMap<Entity, Server>,
     /// Cooks at a cooker this tick, by the cooker object.
     pub cookers: HashMap<Entity, Entity>,
+    /// Staff working an `operated` object this tick, by the object.
+    pub operated: HashMap<Entity, Entity>,
     /// Staff on duty this tick, per room.
     pub duty: HashMap<RoomId, Duty>,
+    /// Restrooms reserved for the walk in, fixture use, and walk out.
+    pub occupied_restrooms: HashSet<RoomId>,
     /// Customers in each room this tick, per need, indexed like `Need::ALL`.
     pub occupancy: HashMap<RoomId, [u16; Need::COUNT]>,
     /// The customer at the front of each counter this tick, waiting to order.
@@ -171,8 +177,10 @@ impl RoomLife {
     pub fn begin_tick(&mut self, now: u64) {
         self.counters.clear();
         self.cookers.clear();
+        self.operated.clear();
         self.duty.clear();
         self.occupancy.clear();
+        self.occupied_restrooms.clear();
         self.waiting.clear();
         self.heading.clear();
         self.groups
@@ -192,6 +200,9 @@ impl RoomLife {
         match *task {
             Task::Visit { room, need, stage } => {
                 if !room.is_none() {
+                    if need == Need::Toilet && !matches!(stage, Stage::Wait { line: Some(_), .. }) {
+                        self.occupied_restrooms.insert(room);
+                    }
                     self.occupancy.entry(room).or_default()[need.index()] += 1;
                 }
                 match stage {
@@ -219,6 +230,7 @@ impl RoomLife {
                 let duty = self.duty.entry(room).or_default();
                 match role {
                     StaffRole::Cook => duty.cooks += 1,
+                    StaffRole::Researcher => duty.researchers += 1,
                     _ => duty.clerks += 1,
                 }
                 if let Task::Serve { .. } = task {
@@ -240,6 +252,9 @@ impl RoomLife {
                                     role,
                                 });
                             }
+                        }
+                        crate::Station::Bench => {
+                            self.operated.insert(post, entity);
                         }
                     }
                 }

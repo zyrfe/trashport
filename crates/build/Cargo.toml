@@ -9,6 +9,7 @@ workspace = true
 
 [dependencies]
 protocol.workspace = true
+content.workspace = true
 net.workspace = true
 clock.workspace = true
 grid.workspace = true

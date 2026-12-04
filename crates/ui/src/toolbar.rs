@@ -35,6 +35,7 @@ pub(crate) struct HintText;
 pub enum Choice {
     Floor(FloorId),
     Wall(WallId),
+    Door(WallId),
     Object(String),
     Room(String),
 }
@@ -54,33 +55,39 @@ pub(crate) struct ChoiceNote;
 
 fn tool_icon(tool: Tool) -> &'static str {
     match tool {
+        Tool::Move(_) => "↔",
         Tool::Select => "\u{1F446}",
         Tool::Floor => "\u{1F7EB}",
         Tool::Wall => "\u{1F9F1}",
         Tool::Object => "\u{1FA91}",
         Tool::Rooms => "\u{1F3EA}",
+        Tool::Queue => "\u{1F463}",
         Tool::Bulldoze => "\u{1F69C}",
     }
 }
 
-fn tool_hint(active: &ActiveTool) -> &'static str {
+fn tool_hint(active: &ActiveTool) -> String {
     match active.tool {
+        Tool::Move(_) => "Click the destination to queue a technician move. R rotates. Right-click cancels.",
         Tool::Floor => "Drag to lay floor. Hold Ctrl/Alt/Cmd to remove.",
         Tool::Wall => "Drag along grid lines. Hold Ctrl/Alt/Cmd to remove.",
         Tool::Object if active.object.is_none() => {
             "Choose an item to place, or click something in the port to inspect it."
         }
-        Tool::Object => "Left-click to place. R rotates. Right-click or Esc to put the item down.",
+        Tool::Object => "Left-click to place. R rotates. Right-click puts the item down and keeps this list open. Esc backs out.",
         Tool::Rooms => {
             "Drag over floor to designate. Drag from inside a room to extend it; hold Ctrl/Alt/Cmd to shrink. Click a room to inspect it."
         }
+        Tool::Queue => "Drag from a gold marker to the back of the line. Drag from a mark to edit. Ctrl/Alt/Cmd-click to erase.",
         Tool::Bulldoze => {
-            "Click to demolish an object, wall, doorway, or floor tile. Drag along a wall or across floor tiles. Half refunded."
+            "Click to demolish or cancel planned equipment. Drag along walls or across floor tiles. Built items: half refunded. Unbuilt items: full refund."
         }
         Tool::Select => {
-            "Click anything to inspect it.  WASD pan \u{00B7} Q/E orbit \u{00B7} wheel zoom \u{00B7} PgUp/PgDn level \u{00B7} V low walls \u{00B7} O overlay \u{00B7} G guide"
+            let orbit = if cfg!(target_os = "macos") { "Q/E or scroll sideways" } else { "Q/E" };
+            return format!("Click to inspect · WASD pan · {orbit} to orbit · Shift+wheel tilt · Wheel zoom · PgUp/PgDn level · V low walls · O overlay · G guide");
         }
     }
+    .to_owned()
 }
 
 pub(crate) fn bottom_bar() -> impl Bundle {
@@ -141,6 +148,7 @@ pub(crate) fn bottom_bar() -> impl Bundle {
                     tool_button(Tool::Wall),
                     tool_button(Tool::Object),
                     tool_button(Tool::Rooms),
+                    tool_button(Tool::Queue),
                     tool_button(Tool::Bulldoze),
                 ],
             ),
@@ -243,6 +251,7 @@ pub(crate) fn on_toolbar_activate(
     data: Res<GameData>,
     object_unlocks: Option<Res<ObjectUnlocks>>,
     room_unlocks: Option<Res<RoomUnlocks>>,
+    mut selection: ResMut<Selection>,
     mut active: ResMut<ActiveTool>,
     mut room_tool: ResMut<RoomTool>,
     mut explain: MessageWriter<Explain>,
@@ -277,6 +286,10 @@ pub(crate) fn on_toolbar_activate(
         match choice {
             Choice::Floor(id) => active.floor = *id,
             Choice::Wall(id) => active.wall = *id,
+            Choice::Door(id) => {
+                room_tool.door = *id;
+                room_tool.mode = RoomMode::Door;
+            }
             Choice::Object(id) => active.object = Some(id.clone()),
             Choice::Room(id) => {
                 room_tool.kind = Some(id.clone());
@@ -288,6 +301,11 @@ pub(crate) fn on_toolbar_activate(
     }
     if let Ok(option) = options.get(entity) {
         match *option {
+            RoomOption::Mode(RoomMode::ChooseDoor) => {
+                active.tool = Tool::Rooms;
+                room_tool.mode = RoomMode::ChooseDoor;
+                selection.entity = None;
+            }
             RoomOption::Mode(mode) => room_tool.mode = mode,
             RoomOption::Bay => room_tool.bay = !room_tool.bay,
             RoomOption::Front(side) => {
@@ -311,8 +329,10 @@ pub(crate) fn update_tool_hint(
     if !active.is_changed() && !room_tool.is_changed() {
         return;
     }
-    let line = if active.doorway(&room_tool, &data).is_some() {
-        "Click a wall or grid edge to fit a sliding hatch. Right-click or Esc to finish.".to_owned()
+    let line = if active.tool == Tool::Rooms && room_tool.mode == RoomMode::ChooseDoor {
+        "Choose a door type.".to_owned()
+    } else if let Some(door) = active.doorway(&room_tool, &data).and_then(|id| data.wall(id)) {
+        format!("{} · Click an edge to place. Drag a door to move it. Ctrl/Alt/Cmd-click to remove.", door.name)
     } else if active.tool == Tool::Rooms
         && room_tool.mode == RoomMode::Designate
         && let Some(def) = room_tool.kind.as_deref().and_then(|id| data.room_type(id))
@@ -322,7 +342,7 @@ pub(crate) fn update_tool_hint(
             def.name, def.description
         )
     } else {
-        tool_hint(&active).to_owned()
+        tool_hint(&active)
     };
     for mut hint in &mut hints {
         if hint.0 != line {
@@ -409,8 +429,17 @@ fn choice_button(
         });
 }
 
-fn option_button(parent: &mut ChildSpawnerCommands, label: &str, option: RoomOption) {
-    parent.spawn(button(label, 14.5, option));
+pub(crate) fn option_button(parent: &mut ChildSpawnerCommands, label: &str, option: RoomOption) {
+    parent.spawn(button(label, BODY, option)).insert((
+        Node {
+            min_height: px(40),
+            min_width: px(40),
+            padding: UiRect::axes(px(12), px(6)),
+            border: UiRect::all(px(1)),
+            ..button_node()
+        },
+        BorderColor::all(Color::srgba(1.0, 0.85, 0.56, 0.55)),
+    ));
 }
 
 /// The choice row lists what the active tool can build, with costs. With
@@ -423,14 +452,16 @@ pub(crate) fn rebuild_choices(
     rooms: Query<&RoomStatus>,
     row: Single<Entity, With<ChoiceRow>>,
     options: Single<Entity, With<OptionRow>>,
-    mut shown: Local<Option<(Tool, BTreeSet<String>)>>,
+    room_tool: Res<RoomTool>,
+    mut shown: Local<Option<(Tool, bool, BTreeSet<String>)>>,
 ) {
     let needed = if active.tool == Tool::Object {
         needed_tags(selection.entity.and_then(|e| rooms.get(e).ok()))
     } else {
         BTreeSet::new()
     };
-    let key = (active.tool, needed.clone());
+    let door_palette = active.tool == Tool::Rooms && matches!(room_tool.mode, RoomMode::ChooseDoor | RoomMode::Door);
+    let key = (active.tool, door_palette, needed.clone());
     if shown.as_ref() == Some(&key) {
         return;
     }
@@ -438,38 +469,50 @@ pub(crate) fn rebuild_choices(
     commands.entity(*row).despawn_related::<Children>();
     commands.entity(*options).despawn_related::<Children>();
     if active.tool == Tool::Rooms {
-        commands.entity(*options).with_children(|parent| {
-            option_button(parent, "Designate", RoomOption::Mode(RoomMode::Designate));
-            if let Some(door) = buildtools::room_tool::doorway_wall(&data).and_then(|id| data.wall(id))
-            {
-                let price = Money::credits(door.cost).whole();
-                option_button(
-                    parent,
-                    &format!("🚪 Place Door · {price}"),
-                    RoomOption::Mode(RoomMode::Door),
-                );
-            }
-            option_button(parent, "\u{2702} Shrink", RoomOption::Mode(RoomMode::Shrink));
-            parent.spawn((
+        commands.entity(*options).with_children(|outer| {
+            outer.spawn((
                 Node {
-                    width: px(1),
-                    height: px(24),
-                    margin: UiRect::horizontal(px(4)),
+                    flex_wrap: FlexWrap::Wrap,
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    column_gap: px(8),
+                    row_gap: px(6),
+                    padding: UiRect::all(px(8)),
+                    border_radius: BorderRadius::all(px(12)),
                     ..default()
                 },
-                BackgroundColor(PANEL_EDGE),
-                Pickable::IGNORE,
-            ));
-            option_button(parent, "\u{1F3D7} Bay: floor + walls", RoomOption::Bay);
-            parent.spawn(text_colored("Front", SMALL, 600, TEXT));
-            for (side, label) in [
-                (Side::North, "N"),
-                (Side::East, "E"),
-                (Side::South, "S"),
-                (Side::West, "W"),
-            ] {
-                option_button(parent, label, RoomOption::Front(side));
-            }
+                BackgroundColor(PANEL_SOLID),
+            )).with_children(|parent| {
+                option_button(parent, "Designate", RoomOption::Mode(RoomMode::Designate));
+                if buildtools::room_tool::doorway_wall(&data).is_some() {
+                    option_button(
+                        parent,
+                        "🚪 Place Door",
+                        RoomOption::Mode(RoomMode::ChooseDoor),
+                    );
+                }
+                option_button(parent, "\u{2702} Shrink", RoomOption::Mode(RoomMode::Shrink));
+                parent.spawn((
+                    Node {
+                        width: px(1),
+                        height: px(24),
+                        margin: UiRect::horizontal(px(4)),
+                        ..default()
+                    },
+                    BackgroundColor(PANEL_EDGE),
+                    Pickable::IGNORE,
+                ));
+                option_button(parent, "\u{1F3D7} Bay: floor + walls", RoomOption::Bay);
+                parent.spawn(text_colored("Front", SMALL, 600, TEXT));
+                for (side, label) in [
+                    (Side::North, "N"),
+                    (Side::East, "E"),
+                    (Side::South, "S"),
+                    (Side::West, "W"),
+                ] {
+                    option_button(parent, label, RoomOption::Front(side));
+                }
+            });
         });
     }
     type Entry = (String, String, Money, Choice, Option<String>);
@@ -488,8 +531,32 @@ pub(crate) fn rebuild_choices(
                 ))
             })
             .collect(),
-        Tool::Wall => data
+        Tool::Rooms if !door_palette => data
+            .rooms
+            .iter()
+            .map(|def| {
+                let cost = Money::credits(def.cost_per_tile);
+                let walls = if def.enclosure == Enclosure::Enclosed {
+                    " \u{00B7} walled"
+                } else {
+                    ""
+                };
+                (
+                    def.name.clone(),
+                    format!(
+                        "{} / tile \u{00B7} {}+ tiles{walls}",
+                        cost.whole(),
+                        def.min_tiles
+                    ),
+                    Money::ZERO,
+                    Choice::Room(def.id.clone()),
+                    Some(def.description.clone()),
+                )
+            })
+            .collect(),
+        Tool::Wall | Tool::Rooms => data
             .wall_ids()
+            .filter(|&id| !door_palette || data.wall_passable(id))
             .filter_map(|id| {
                 let def = data.wall(id)?;
                 let cost = Money::credits(def.cost);
@@ -502,7 +569,7 @@ pub(crate) fn rebuild_choices(
                     name,
                     format!("{} / edge", cost.whole()),
                     cost,
-                    Choice::Wall(id),
+                    if door_palette { Choice::Door(id) } else { Choice::Wall(id) },
                     None,
                 ))
             })
@@ -527,30 +594,7 @@ pub(crate) fn rebuild_choices(
             })
             .collect()
         }
-        Tool::Rooms => data
-            .rooms
-            .iter()
-            .map(|def| {
-                let cost = Money::credits(def.cost_per_tile);
-                let walls = if def.enclosure == Enclosure::Enclosed {
-                    " \u{00B7} walled"
-                } else {
-                    ""
-                };
-                (
-                    def.name.clone(),
-                    format!(
-                        "{} / tile \u{00B7} {}+ tiles{walls}",
-                        cost.whole(),
-                        def.min_tiles
-                    ),
-                    Money::ZERO,
-                    Choice::Room(def.id.clone()),
-                    Some(def.description.clone()),
-                )
-            })
-            .collect(),
-        Tool::Select | Tool::Bulldoze => Vec::new(),
+        Tool::Select | Tool::Queue | Tool::Bulldoze | Tool::Move(_) => Vec::new(),
     };
     commands.entity(*row).with_children(|parent| {
         for (name, detail, cost, choice, description) in choices {
@@ -599,6 +643,7 @@ pub(crate) fn update_choice_buttons(
         let selected_choice = match choice {
             Choice::Floor(id) => active.floor == *id,
             Choice::Wall(id) => active.wall == *id,
+            Choice::Door(id) => room_tool.mode == RoomMode::Door && room_tool.door == *id,
             Choice::Object(id) => active.object.as_deref() == Some(id),
             Choice::Room(id) => room_tool.kind.as_deref() == Some(id),
         };
@@ -669,6 +714,7 @@ pub(crate) fn update_choice_buttons(
     }
     for (option, mut style) in &mut options {
         let on = match *option {
+            RoomOption::Mode(RoomMode::ChooseDoor) => matches!(room_tool.mode, RoomMode::ChooseDoor | RoomMode::Door),
             RoomOption::Mode(mode) => room_tool.mode == mode,
             RoomOption::Bay => room_tool.bay,
             RoomOption::Front(side) => room_tool.bay && room_tool.front == side,

@@ -32,7 +32,7 @@ use std::path::PathBuf;
 
 use bevy::asset::AssetMetaCheck;
 use bevy::prelude::*;
-use bevy::window::{PrimaryWindow, WindowResolution};
+use bevy::window::WindowResolution;
 use bevy::winit::WinitSettings;
 use clap::Parser;
 use client::ClientPlugins;
@@ -137,7 +137,7 @@ struct Args {
     /// Start with low walls.
     #[arg(long)]
     low_walls: bool,
-    /// Start with a build tool: select, floor, wall, objects, rooms or
+    /// Start with a build tool: select, floor, wall, objects, rooms, queue or
     /// bulldoze.
     #[arg(long, value_parser = devtools::parse_tool)]
     tool: Option<client::buildtools::Tool>,
@@ -517,7 +517,7 @@ fn main() -> AppExit {
         app.insert_resource(PauseAtStart);
     }
     if args.window.is_none() && !args.offscreen {
-        app.add_systems(Startup, maximize);
+        app.add_plugins(windowprefs::WindowPreferencesPlugin);
     }
 
     let exit = app.run();
@@ -528,11 +528,6 @@ fn main() -> AppExit {
         server.shutdown();
     }
     exit
-}
-
-/// Starts maximized, never fullscreen.
-fn maximize(mut window: Single<&mut Window, With<PrimaryWindow>>) {
-    window.set_maximized(true);
 }
 
 /// Tells macOS the game is busy for as long as it runs, so App Nap does not

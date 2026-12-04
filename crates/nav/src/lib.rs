@@ -84,12 +84,10 @@
 //!   `ChunkChanged`. Build commands are applied in `Update`, so the map is
 //!   current at the end of every frame, before the next frame's ticks run;
 //! - in `FixedUpdate`, after the clock and before [`clock::SimSet::Main`], to
-//!   pick up objects placed or removed by simulation systems in an earlier
-//!   tick of the same frame.
+//!   pick up grid edits and object changes from the previous simulation tick.
 //!
 //! So agents planning in `SimSet::Main` never see a map older than the last
-//! applied build command. Grid edits made by simulation systems inside a
-//! tick are seen once the grid flushes them at the end of the frame.
+//! applied build command, even when several ticks run in one frame.
 
 use bevy::ecs::entity::Entities;
 use bevy::prelude::*;
@@ -201,7 +199,10 @@ impl Plugin for NavPlugin {
                 PostUpdate,
                 NavSystems.after(grid::flush_changes).run_if(is_server),
             )
-            .add_systems(FixedUpdate, sync_nav.in_set(NavSystems))
+            .add_systems(
+                FixedUpdate,
+                (collect_unflushed_chunks, sync_nav).chain().in_set(NavSystems),
+            )
             .add_systems(
                 PostUpdate,
                 (collect_chunk_changes, sync_nav, save::take_saved_counters)
@@ -246,6 +247,15 @@ fn queue_discarded_object(
     }
     if let Ok(object) = objects.get(discard.entity) {
         pending.0.tiles(footprint_rect(object.origin, object.size));
+    }
+}
+
+/// A technician can finish a wall or door between two ticks of the same frame.
+fn collect_unflushed_chunks(grid: Option<Res<Grid>>, mut pending: ResMut<PendingNavChanges>) {
+    if let Some(grid) = grid && grid.is_changed() {
+        for key in grid.pending_chunks() {
+            pending.0.chunk(key);
+        }
     }
 }
 

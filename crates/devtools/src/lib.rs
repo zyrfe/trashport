@@ -269,7 +269,7 @@ pub fn parse_tool(value: &str) -> Result<Tool, String> {
         .into_iter()
         .find(|tool| tool.label().eq_ignore_ascii_case(value.trim()))
         .ok_or_else(|| {
-            format!("tool must be select, floor, wall, objects, rooms or bulldoze, not `{value}`")
+            format!("tool must be select, floor, wall, objects, rooms, queue or bulldoze, not `{value}`")
         })
 }
 
@@ -749,7 +749,7 @@ impl SelectTargets<'_, '_> {
                     .collect()
             }
             "peon" | "staff" | "janitor" | "technician" | "crew" | "clerk" | "cook"
-            | "passenger" | "eating" | "sitting" | "toilet" | "serving" | "queuing" => {
+            | "researcher" | "passenger" | "eating" | "sitting" | "toilet" | "serving" | "queuing" => {
                 use protocol::jobs::StaffRole;
                 use protocol::peons::Activity;
                 let doing = |status: Option<&protocol::peons::PeonStatus>, activity| {
@@ -764,6 +764,7 @@ impl SelectTargets<'_, '_> {
                         "technician" => staff_role(peon) == Some(StaffRole::Technician),
                         "clerk" => staff_role(peon) == Some(StaffRole::Clerk),
                         "cook" => staff_role(peon) == Some(StaffRole::Cook),
+                        "researcher" => staff_role(peon) == Some(StaffRole::Researcher),
                         "crew" => matches!(peon.role, protocol::peons::PeonRole::Crew { .. }),
                         "passenger" => {
                             matches!(peon.role, protocol::peons::PeonRole::Passenger { .. })

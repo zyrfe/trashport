@@ -10,9 +10,8 @@
 //!
 //! What planning cannot change is refused or turned around:
 //!
-//! - Laying floor on a tile, or raising a wall on an edge, that already has
-//!   planned work is skipped as [`BuildRejection::Planned`]. Call the
-//!   blueprint off first.
+//! - A doorway can replace a planned solid wall, refunding the wall. Other
+//!   floor or wall placements on reserved tiles or edges are skipped.
 //! - Removing a planned floor, wall or object calls its blueprint off with
 //!   [`BuildChange::CancelBlueprint`], which refunds all it cost.
 //!
@@ -58,6 +57,7 @@ pub struct Blueprints {
     objects: ObjectIndex,
     /// Objects to take apart, by [`ObjectKey`], and the blueprint doing it.
     demolished: HashMap<ObjectKey, Entity>,
+    moving: HashMap<ObjectKey, Entity>,
 }
 
 impl Blueprints {
@@ -93,6 +93,11 @@ impl Blueprints {
         self.walls.get(&edge).copied()
     }
 
+    pub(crate) fn wall_work(&self, edge: Edge) -> Option<(Entity, &BlueprintWork)> {
+        let (_, entity) = self.wall(edge)?;
+        Some((entity, self.work(entity)?))
+    }
+
     /// Planned objects, keyed by their blueprint entity.
     pub fn objects(&self) -> &ObjectIndex {
         &self.objects
@@ -103,14 +108,26 @@ impl Blueprints {
         self.demolished.get(&ObjectKey::of(object)).copied()
     }
 
+    pub fn move_of(&self, source: &PlacedObject) -> Option<Entity> {
+        self.moving.get(&ObjectKey::of(source)).copied()
+    }
+
     pub fn insert(&mut self, entity: Entity, work: BlueprintWork, cost: i64) {
         self.remove(entity);
         match &work {
             BlueprintWork::Floor { tile, floor } => {
                 self.floors.insert(*tile, (*floor, entity));
             }
+            BlueprintWork::MoveDoor { from, to, door, replacement } => {
+                self.walls.insert(*from, (*replacement, entity));
+                self.walls.insert(*to, (*door, entity));
+            }
             BlueprintWork::Wall { edge, wall } => {
                 self.walls.insert(*edge, (*wall, entity));
+            }
+            BlueprintWork::MoveObject { source, object } => {
+                self.moving.insert(ObjectKey::of(source), entity);
+                self.objects.insert(entity, object.clone());
             }
             BlueprintWork::Object { object, cut } => {
                 self.objects.insert(entity, object.clone());
@@ -136,10 +153,21 @@ impl Blueprints {
         };
         match work {
             BlueprintWork::Floor { tile, .. } => drop_floor(tile, &mut self.floors),
+            BlueprintWork::MoveDoor { from, to, .. } => {
+                for edge in [from, to] {
+                    if self.walls.get(&edge).is_some_and(|(_, e)| *e == entity) {
+                        self.walls.remove(&edge);
+                    }
+                }
+            }
             BlueprintWork::Wall { edge, .. } => {
                 if self.walls.get(&edge).is_some_and(|(_, e)| *e == entity) {
                     self.walls.remove(&edge);
                 }
+            }
+            BlueprintWork::MoveObject { source, .. } => {
+                self.moving.remove(&ObjectKey::of(&source));
+                self.objects.remove(entity);
             }
             BlueprintWork::Object { cut, .. } => {
                 self.objects.remove(entity);
@@ -209,11 +237,12 @@ impl BuildContext<'_> {
     /// standing one that is not marked for demolition. A planned object's
     /// entity is its blueprint.
     pub fn object_at(&self, tile: TilePos, layer: ObjectLayer) -> Option<Entity> {
+        let standing = self.objects.at(tile, layer).filter(|e| Some(*e) != self.moving);
         let Some(plans) = self.plans else {
-            return self.objects.at(tile, layer);
+            return standing;
         };
         plans.objects.at(tile, layer).or_else(|| {
-            self.objects.at(tile, layer).filter(|&entity| {
+            standing.filter(|&entity| {
                 self.objects
                     .get(entity)
                     .is_none_or(|object| plans.demolition_of(object).is_none())
@@ -298,6 +327,13 @@ pub fn queue_plan(
     plan: &BuildPlan,
     owner: Option<PlayerId>,
 ) -> Vec<Entity> {
+    if let BuildCommand::MoveDoor { from, to } = *command {
+        let grid = world.resource::<grid::Grid>();
+        let work = BlueprintWork::MoveDoor {
+            from, to, door: grid.wall(from), replacement: grid.wall(to),
+        };
+        return vec![world.spawn((Blueprint { work, cost: 0, owner }, Replicated)).id()];
+    }
     let mut works: Vec<(BlueprintWork, i64)> = Vec::new();
     {
         let data = world.resource::<GameData>();
@@ -346,6 +382,9 @@ pub fn queue_plan(
                         },
                         0,
                     ));
+                }
+                BuildChange::MoveObject { source, object, .. } => {
+                    works.push((BlueprintWork::MoveObject { source: source.clone(), object: object.clone() }, 0));
                 }
                 BuildChange::CancelBlueprint { .. } => {}
             }

@@ -78,9 +78,9 @@ impl JobKind {
 
 /// A kind of staff member.
 ///
-/// Janitors and technicians take work from the job board. Clerks and cooks
-/// are room staff: each is assigned to one room (a shop, snack bar or diner)
-/// and works at a post there. See [`StaffRole::from_id`] for the ids room
+/// Janitors and technicians take work from the job board. Clerks, cooks and
+/// researchers are room staff: each is assigned to one room (a shop, snack
+/// bar, diner or tinker shed) and works at a post there. See [`StaffRole::from_id`] for the ids room
 /// types use in `rooms.ron`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum StaffRole {
@@ -93,17 +93,21 @@ pub enum StaffRole {
     /// Cooks meals at a grill or noodle counter. Takes orders too, more
     /// slowly, in a diner with no clerk.
     Cook,
+    /// Works a Tinkering Bench in a tinker shed, which makes the bench's
+    /// research faster.
+    Researcher,
 }
 
 impl StaffRole {
     /// How many roles there are, for per-role arrays.
-    pub const COUNT: usize = 4;
+    pub const COUNT: usize = 5;
 
     pub const ALL: [StaffRole; StaffRole::COUNT] = [
         StaffRole::Janitor,
         StaffRole::Technician,
         StaffRole::Clerk,
         StaffRole::Cook,
+        StaffRole::Researcher,
     ];
 
     /// Position in [`StaffRole::ALL`], for per-role arrays.
@@ -113,6 +117,7 @@ impl StaffRole {
             StaffRole::Technician => 1,
             StaffRole::Clerk => 2,
             StaffRole::Cook => 3,
+            StaffRole::Researcher => 4,
         }
     }
 
@@ -122,11 +127,12 @@ impl StaffRole {
             StaffRole::Technician => "Technician",
             StaffRole::Clerk => "Clerk",
             StaffRole::Cook => "Cook",
+            StaffRole::Researcher => "Researcher",
         }
     }
 
     /// The role's id in data files: `"janitor"`, `"technician"`, `"clerk"`,
-    /// `"cook"`. Room types name the staff they need by it
+    /// `"cook"`, `"researcher"`. Room types name the staff they need by it
     /// (`protocol::rooms::StaffNeed::role`).
     pub fn id(self) -> &'static str {
         match self {
@@ -134,6 +140,7 @@ impl StaffRole {
             StaffRole::Technician => "technician",
             StaffRole::Clerk => "clerk",
             StaffRole::Cook => "cook",
+            StaffRole::Researcher => "researcher",
         }
     }
 
@@ -157,7 +164,7 @@ impl StaffRole {
 
     /// Whether this role is assigned to a room and works at a post there.
     pub fn works_in_rooms(self) -> bool {
-        matches!(self, StaffRole::Clerk | StaffRole::Cook)
+        matches!(self, StaffRole::Clerk | StaffRole::Cook | StaffRole::Researcher)
     }
 }
 
@@ -275,5 +282,6 @@ mod tests {
         assert!(StaffRole::Janitor.takes_jobs() && StaffRole::Technician.takes_jobs());
         assert!(!StaffRole::Clerk.takes_jobs() && !StaffRole::Cook.takes_jobs());
         assert!(StaffRole::Cook.works_in_rooms() && !StaffRole::Janitor.works_in_rooms());
+        assert!(StaffRole::Researcher.works_in_rooms() && !StaffRole::Researcher.takes_jobs());
     }
 }

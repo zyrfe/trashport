@@ -105,6 +105,7 @@ fn cabinet(app: &mut App, x: i32, z: i32) -> Entity {
         incoming: 0,
         due: None,
         cannot_afford: false,
+        next_good: None,
     };
     app.world_mut()
         .entity_mut(entity)
@@ -462,6 +463,7 @@ fn tank_with(app: &mut App, x: i32, z: i32, litres: u32) -> Entity {
         incoming: 0,
         due: None,
         cannot_afford: false,
+        next_good: None,
     };
     app.world_mut()
         .entity_mut(entity)

@@ -42,6 +42,10 @@
 //!   staff to the kitchen's own checklist. A kitchen is worked out before
 //!   the rooms it cooks for, and they are marked whenever it starts or stops
 //!   working or the rooms next to it change.
+//! - **Staff.** A type with `staff` needs its `count` of that role, or one
+//!   for each `operated` object in the room if that is more: a tinker shed
+//!   with two benches needs two researchers. Broken objects still count, so
+//!   a breakdown does not send staff away.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -543,17 +547,31 @@ pub fn evaluate_with(
     } else if !reachable {
         problems.push(RoomProblem::Unreachable);
     }
+    // Staff: the type's count, or one for each object that needs working,
+    // if that is more.
+    let operated = objects
+        .iter()
+        .filter(|&&entity| {
+            ctx.objects
+                .get(entity)
+                .and_then(|object| ctx.data.object(&object.def))
+                .is_some_and(|object| object.operated)
+        })
+        .count();
+    let staff_needed = def.staff.as_ref().map_or(0, |staff| {
+        staff.count.max(operated.min(u8::MAX as usize) as u8)
+    });
     // Cooking from the kitchen next door: its staff are the kitchen's
     // business.
     let kitchen_staffs = kitchen.is_some() && (kitchen_working || kitchen_short);
     if let Some(staff) = &def.staff
-        && record.inputs().staff < staff.count
+        && record.inputs().staff < staff_needed
         && !kitchen_staffs
     {
         problems.push(RoomProblem::NoStaff {
             role: staff.role.clone(),
             have: record.inputs().staff,
-            need: staff.count,
+            need: staff_needed,
         });
     }
 
@@ -582,6 +600,7 @@ pub fn evaluate_with(
                     .map(|rule| working_place_count(&rule.tag).saturating_mul(rule.per))
                     .fold(0u16, u16::saturating_add)
             };
+            let places = if need == RoomNeed::Toilet { places.min(1) } else { places };
             NeedCapacity { need, places }
         })
         .collect();
@@ -618,6 +637,7 @@ pub fn evaluate_with(
         service_points,
         capacity,
         staff: inputs.staff,
+        staff_needed,
         out_of_order: objects.iter().filter(|&&entity| broken(entity)).count() as u16,
         quality: RoomQuality {
             base: QUALITY_BASE,

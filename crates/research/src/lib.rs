@@ -7,8 +7,9 @@
 //! - **Points.** Every working `research_bench` makes points while research
 //!   is funded: [`tuning::points_per_bench_day`] at the port's [`Funding`],
 //!   the best bench in full and each further one [`tuning::BENCH_FALLOFF`]
-//!   times the one before, times `Factor::ResearchSpeed`. A staffed bench
-//!   will work faster ([`rules::bench_speed`]) once researchers exist.
+//!   times the one before, times `Factor::ResearchSpeed`. A bench with a
+//!   researcher working it (it carries [`Operated`]) works faster
+//!   ([`rules::bench_speed`]); one without still works, slowly.
 //! - **Funding** costs [`tuning::cost_per_day`] while at least one bench
 //!   stands. It runs up by the tick and is paid every game hour through a
 //!   [`MoneyRequest`] ([`money::request`]), which the economy answers and
@@ -57,7 +58,7 @@ use protocol::research::{
     PortCapabilities, ProjectStatus, ResearchCommand, ResearchCompleted, ResearchState,
     RoomUnlocks,
 };
-use protocol::rooms::{QualitySource, RoomId, SetRoomQuality};
+use protocol::rooms::{Operated, QualitySource, RoomId, SetRoomQuality};
 use protocol::wear::OutOfOrder;
 use rooms::{RoomAction, RoomRequest, Rooms};
 
@@ -447,23 +448,18 @@ fn open_lab(mut commands: Commands, data: Res<GameData>, mut lab: ResMut<Lab>) {
     lab.dirty = false;
 }
 
-/// Counts working research benches.
+/// Counts working research benches, and how fast each works.
 fn count_benches(
-    objects: Query<&PlacedObject, Without<OutOfOrder>>,
+    objects: Query<(&PlacedObject, Has<Operated>), Without<OutOfOrder>>,
     data: Res<GameData>,
     mut lab: ResMut<Lab>,
 ) {
     let mut speeds: Vec<f32> = objects
         .iter()
-        .filter(|object| {
+        .filter(|(object, _)| {
             data.object(&object.def).map(|def| def.kind) == Some(ObjectKind::ResearchBench)
         })
-        .map(|_| {
-            // A staffed bench works faster. Set this when researchers exist
-            // as a staff role and one is working at this bench.
-            let staffed = false;
-            rules::bench_speed(staffed)
-        })
+        .map(|(_, staffed)| rules::bench_speed(staffed))
         .collect();
     speeds.sort_by(|a, b| b.total_cmp(a));
     if lab.bench_speeds != speeds {

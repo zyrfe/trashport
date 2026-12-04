@@ -775,7 +775,7 @@ pub fn plan_staff(
             staff.job = Some(claim);
             return Task::GoWork { job: claim.id };
         }
-        board.give_up(claim.id, entity, world.nav);
+        board.give_up_stand(claim, entity, worker.tile, world.nav);
     }
     wait_for_work(walker, motion, staff, world)
 }
@@ -802,6 +802,25 @@ pub fn step_staff(
             Step::Walking => {}
             Step::Arrived | Step::NoRoute => brain.set_task(Task::Think, now),
         },
+        Task::ExitRoom { to } => {
+            if walker.goal.is_none() {
+                // Finished work is applied in upkeep; navigation sees it on the following tick.
+                if !world.nav.can_step(worker.tile, to) {
+                    if now.saturating_sub(brain.task_started) > 2 {
+                        brain.set_task(Task::Think, now);
+                    }
+                    return false;
+                }
+                let spot = Pose::new(to.center(), yaw_towards(to.center() - motion.pos));
+                if !start_walk(walker, motion.pos, spot, false, world) {
+                    brain.set_task(Task::Think, now);
+                    return false;
+                }
+            }
+            if walk(walker, motion, speed, world) != Step::Walking {
+                brain.set_task(Task::Think, now);
+            }
+        }
         Task::GoWork { .. } => {
             let held = staff.job.filter(|claim| holds(board, entity, claim));
             match held {
@@ -816,7 +835,7 @@ pub fn step_staff(
                     Step::Walking => {}
                     Step::Arrived => brain.set_task(Task::Work { job: claim.id }, now),
                     Step::NoRoute => {
-                        board.give_up(claim.id, entity, world.nav);
+                        board.give_up_stand(claim, entity, worker.tile, world.nav);
                         staff.job = None;
                         worker.job = None;
                         brain.set_task(Task::Think, now);
@@ -834,6 +853,7 @@ pub fn step_staff(
                 staff.work_carry += world.staff_work();
                 let ticks = staff.work_carry.floor().max(0.0) as u32;
                 staff.work_carry -= ticks as f32;
+                let exit = board.exit_through(job, worker.tile, world.nav);
                 let progress = if ticks == 0 {
                     // Slower than one tick of work a tick: nothing counted yet.
                     match board.job(job) {
@@ -854,7 +874,11 @@ pub fn step_staff(
                         staff.job = None;
                         worker.job = None;
                         staff.work_carry = 0.0;
-                        brain.set_task(Task::Think, now);
+                        let next = match (progress, exit) {
+                            (Work::Finished, Some(to)) => Task::ExitRoom { to },
+                            _ => Task::Think,
+                        };
+                        brain.set_task(next, now);
                     }
                 }
             }
@@ -957,7 +981,7 @@ pub fn state_of(staff: &Staff, task: &Task) -> StaffState {
     }
     match task {
         Task::Arrive => StaffState::Arriving,
-        Task::GoWork { .. } | Task::GoPost { .. } => StaffState::Travelling,
+        Task::ExitRoom { .. } | Task::GoWork { .. } | Task::GoPost { .. } => StaffState::Travelling,
         Task::Work { .. } | Task::Serve { .. } => StaffState::Working,
         Task::GoRest { .. } | Task::Rest { .. } | Task::Break | Task::GoLocker { rest: true } => {
             StaffState::OnBreak

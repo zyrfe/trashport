@@ -13,4 +13,5 @@
     (id: "rust", name: "Rusty Sheet", color: (176, 104, 72), cost: 30),
     (id: "plaster", name: "Plaster", color: (232, 226, 214), cost: 55),
     (id: "doorway", name: "Sliding Hatch", color: (214, 196, 160), cost: 60, passable: true, model: Some("door_frame"), hatch_panel: Some("hatch_panel")),
+    (id: "open_doorframe", name: "Open Doorframe", color: (214, 196, 160), cost: 35, passable: true, model: Some("door_frame")),
 ]

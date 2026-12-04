@@ -25,7 +25,10 @@
 // service:            tags of the objects where customers are served; each
 //                     such object is a service point
 // staff:              staff it needs to work, as (role, count). Roles are the
-//                     staff crate's ids
+//                     staff crate's ids. count is the fewest (default 1): a
+//                     room needs one of the role for each object in it marked
+//                     operated in objects.ron, if that is more, and they work
+//                     at those objects
 // enclosure:          open (default; open-fronted bays are fine) or enclosed
 //                     (walls on every boundary edge except entrances)
 // max_entrance_width: for enclosed rooms, the widest a doorway may be (default 2)
@@ -289,6 +292,8 @@
             (tag: "bin", points: 2, max: 1),
         ],
         service: ["workbench"],
+        // One researcher per bench: the bench is operated.
+        staff: Some((role: "researcher")),
         staff_only: true,
         cost_per_tile: 15,
         mess_multiplier: 1.2,

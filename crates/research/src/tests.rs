@@ -483,12 +483,13 @@ fn repository_tree_is_sound() {
         );
     }
 
-    // Rooms are what the classes open: the snack bar from the start, the
-    // staff room with a cheap first project, the diner, lounge and restroom
-    // at Truck Stop, the shop, workshop and back kitchen at Waystation.
+    // The snack bar and workshop start open. The staff room opens with a cheap
+    // first project, the diner, lounge and restroom at Truck Stop, and the shop
+    // and back kitchen at Waystation.
     let rooms = rules::room_unlocks(&data, &done(&[]), ClassRank::FIRST);
     assert_eq!(rooms.unlocked.len() + rooms.locked.len(), data.rooms.len());
     assert!(rooms.is_unlocked("snack_bar"));
+    assert!(rooms.is_unlocked("workshop"), "the Tinker Shed opens with the Tinkering Bench");
     let staff_room = rooms.lock("staff_room").expect("the staff room starts locked");
     assert!(staff_room.projects.iter().any(|id| {
         let p = data.research.project(id).unwrap();
@@ -499,7 +500,6 @@ fn repository_tree_is_sound() {
         ("lounge", 1),
         ("restroom", 1),
         ("shop", 2),
-        ("workshop", 2),
         ("kitchen", 2),
     ] {
         assert_eq!(
@@ -710,6 +710,33 @@ fn unpaid_funding_stops_points_until_paid() {
 
 /// With nothing owning a wallet, research is free: points come, nothing is
 /// charged, and nothing touches a wallet behind the ledger's back.
+#[test]
+fn a_bench_with_a_researcher_at_it_works_faster() {
+    let mut app = app();
+    place(&mut app, "lab_bench", 2);
+    ticks(&mut app, 2);
+    assert_eq!(state(&app).points_per_day, 24.0);
+    let bench = app
+        .world()
+        .resource::<build::ObjectIndex>()
+        .top_at(TilePos::new(2, 2, 0))
+        .expect("the bench");
+    // The staff crate marks a bench while a researcher works it.
+    app.world_mut()
+        .entity_mut(bench)
+        .insert(protocol::rooms::Operated);
+    ticks(&mut app, 2);
+    assert_eq!(
+        state(&app).points_per_day,
+        24.0 * tuning::STAFFED_BENCH_FACTOR
+    );
+    app.world_mut()
+        .entity_mut(bench)
+        .remove::<protocol::rooms::Operated>();
+    ticks(&mut app, 2);
+    assert_eq!(state(&app).points_per_day, 24.0);
+}
+
 #[test]
 fn without_an_economy_research_is_free() {
     let mut app = app();

@@ -486,3 +486,28 @@ fn changing_priority_keeps_progress_and_reorders_claims() {
         assert_eq!(board.claimable(StaffRole::Janitor), 1);
     });
 }
+
+#[test]
+fn build_queue_moves_first_and_last_without_interrupting_work() {
+    let mut app = app();
+    let near = post(&mut app, spec(JobKind::Build, 11, 10, 3));
+    let far = post(&mut app, spec(JobKind::Build, 40, 40, 3));
+    let tech = worker(&mut app, StaffRole::Technician, 10, 10);
+    tick(&mut app);
+    with_board(&mut app, |board, nav| {
+        board.set_build_order([(far, 1)]);
+        let got = board.claim(tech, StaffRole::Technician, TilePos::new(10, 10, 0), nav).unwrap();
+        assert_eq!(got.id, far, "first beats proximity");
+        board.work(far, tech, 3);
+        board.set_build_order([(far, -1)]);
+        assert_eq!(board.job(far).unwrap().worker, Some(tech));
+        assert_eq!(board.job(far).unwrap().progress, 3);
+        board.release(far, tech);
+        let got = board.claim(tech, StaffRole::Technician, TilePos::new(10, 10, 0), nav).unwrap();
+        assert_eq!(got.id, near, "last goes behind ordinary builds");
+        board.release(near, tech);
+        board.set_build_order([(near, 2), (far, 3)]);
+        assert_eq!(board.claim(tech, StaffRole::Technician, TilePos::new(10, 10, 0), nav).unwrap().id, far,
+            "the latest move to first wins");
+    });
+}

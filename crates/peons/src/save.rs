@@ -49,6 +49,8 @@ struct SavedClaims {
 struct SavedLife {
     counters: Vec<(Ent, Server)>,
     cookers: Vec<(Ent, Ent)>,
+    #[serde(default)]
+    operated: Vec<(Ent, Ent)>,
     duty: Vec<(RoomId, crate::life::Duty)>,
     occupancy: Vec<(RoomId, [u16; protocol::peons::Need::COUNT])>,
     waiting: Vec<(Ent, Ent)>,
@@ -73,6 +75,8 @@ pub(crate) struct PeonsSection {
     payroll_next_id: u32,
     /// Published each tick, and read by the economy in between.
     roster: Option<StaffRoster>,
+    #[serde(default)]
+    lanes: protocol::peons::QueueLanes,
 }
 
 fn sorted<K: Ord, V>(mut list: Vec<(K, V)>) -> Vec<(K, V)> {
@@ -134,6 +138,7 @@ impl Section for PeonsSection {
         let life = SavedLife {
             counters: pairs(&life.counters),
             cookers: entity_pairs(&life.cookers),
+            operated: entity_pairs(&life.operated),
             duty: sorted(life.duty.iter().map(|(k, v)| (*k, *v)).collect()),
             occupancy: sorted(life.occupancy.iter().map(|(k, v)| (*k, *v)).collect()),
             waiting: entity_pairs(&life.waiting),
@@ -155,6 +160,7 @@ impl Section for PeonsSection {
             staff_rng: rng_state(&world.resource::<StaffRng>().0),
             payroll_day: payroll.day,
             payroll_next_id: payroll.next_id,
+            lanes: world.get_resource::<protocol::peons::QueueLanes>().cloned().unwrap_or_default(),
             roster: world.get_resource::<StaffRoster>().cloned(),
         }
     }
@@ -189,8 +195,10 @@ impl Section for PeonsSection {
         let l = self.life;
         world.insert_resource(RoomLife {
             counters: l.counters.into_iter().map(|(k, v)| (k.0, v)).collect(),
+            operated: l.operated.into_iter().map(|(k, v)| (k.0, v.0)).collect(),
             cookers: l.cookers.into_iter().map(|(k, v)| (k.0, v.0)).collect(),
             duty: l.duty.into_iter().collect(),
+            occupied_restrooms: Default::default(),
             occupancy: l.occupancy.into_iter().collect(),
             waiting: l.waiting.into_iter().map(|(k, v)| (k.0, v.0)).collect(),
             heading: l.heading.into_iter().map(|(k, v)| (k.0, v)).collect(),
@@ -208,6 +216,7 @@ impl Section for PeonsSection {
             day: self.payroll_day,
             next_id: self.payroll_next_id,
         });
+        ::save::replace(world, self.lanes)?;
         if let Some(roster) = self.roster {
             ::save::replace(world, roster)?;
         }

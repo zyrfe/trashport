@@ -26,6 +26,7 @@ pub fn role_color(role: StaffRole) -> Color {
         StaffRole::Technician => Color::srgb(0.9, 0.5, 0.12),
         StaffRole::Clerk => Color::srgb(0.58, 0.36, 0.78),
         StaffRole::Cook => Color::srgb(0.82, 0.24, 0.22),
+        StaffRole::Researcher => Color::srgb(0.46, 0.66, 0.36),
     }
 }
 
@@ -36,6 +37,7 @@ pub fn role_glyph(role: StaffRole) -> &'static str {
         StaffRole::Technician => "\u{1F527}",
         StaffRole::Clerk => "\u{1F6CE}",
         StaffRole::Cook => "\u{1F373}",
+        StaffRole::Researcher => "\u{1F52C}",
     }
 }
 
@@ -119,7 +121,7 @@ pub(crate) fn update_staff_badges(
         };
         // Janitors and technicians wear their role as a hat: their badge
         // shows only while they work or go unpaid.
-        let badge = crate::hats::hat_model(member.role).is_none()
+        let badge = member.role.works_in_rooms()
             || progress.is_some()
             || member.state == StaffState::Unpaid;
         if let Ok((mut node, _)) = nodes.get_mut(state.rim) {

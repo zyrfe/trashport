@@ -1,0 +1,8 @@
+(
+    id: "clerk_cap",
+    category: "props",
+    bounds: (min: (-0.209, -0.0002, -0.1965), max: (0.209, 0.1996, 0.2434)),
+    sockets: {},
+    animations: [],
+    triangles: 1554,
+)

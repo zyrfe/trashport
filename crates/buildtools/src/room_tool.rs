@@ -41,6 +41,8 @@ pub enum RoomMode {
     Designate,
     /// Take tiles out of a room.
     Shrink,
+    /// Browsing door types before placing one.
+    ChooseDoor,
     /// Fit doorways along wall edges.
     Door,
 }
@@ -51,6 +53,7 @@ pub struct RoomTool {
     /// The room type to designate, by id in `rooms.ron`.
     pub kind: Option<String>,
     pub mode: RoomMode,
+    pub door: WallId,
     /// Lay floor and walls with the room, in one drag.
     pub bay: bool,
     /// The bay's open front, or the side with the doorway for enclosed types.
@@ -62,6 +65,7 @@ impl Default for RoomTool {
         Self {
             kind: None,
             mode: RoomMode::Designate,
+            door: WallId::DOORWAY,
             bay: false,
             front: Side::South,
         }
@@ -191,6 +195,7 @@ pub struct RoomScene<'a> {
     /// designating, the one command judged with [`rooms::plan`] here.
     pub rooms: &'a Rooms,
     pub objects: &'a ObjectIndex,
+    pub metas: &'a content::ModelMetas,
     pub known: &'a HashMap<RoomId, KnownRoom>,
 }
 
@@ -470,6 +475,8 @@ fn judge_bay(
         data: scene.data,
         objects: scene.objects,
         plans: scene.plans,
+        metas: scene.metas,
+        moving: None,
     };
     let mut floor_cost = 0;
     let mut wall_cost = 0;
@@ -519,7 +526,7 @@ fn judge_bay(
             },
             BuildCommand::PlaceWalls { run, .. } => match result {
                 Ok(plan) => {
-                    wall_cost += plan.cost;
+                    wall_cost += plan.cost - plan.blueprint_refund();
                     for edge in run.edges() {
                         let ok = !plan.is_skipped(Target::Edge(edge))
                             || plan.skipped.iter().any(|(t, r)| {
@@ -681,6 +688,7 @@ pub struct RoomWorld<'w, 's> {
     pub map: Res<'w, RoomMap>,
     pub rooms: Res<'w, Rooms>,
     pub objects: Res<'w, ObjectIndex>,
+    pub metas: Res<'w, content::ModelMetas>,
     pub plans: Res<'w, Blueprints>,
     pub known: Query<'w, 's, (Entity, &'static Room, &'static RoomShape, Option<&'static RoomStats>)>,
 }
@@ -703,7 +711,7 @@ pub(crate) fn update_room_gesture(
     mut send_build: MessageWriter<BuildCommand>,
     mut send_room: MessageWriter<RoomCommand>,
 ) {
-    if active.tool != Tool::Rooms || tool.mode == RoomMode::Door {
+    if active.tool != Tool::Rooms || matches!(tool.mode, RoomMode::ChooseDoor | RoomMode::Door) {
         if *preview != RoomPreview::default() {
             *preview = RoomPreview::default();
         }
@@ -715,6 +723,7 @@ pub(crate) fn update_room_gesture(
         data,
         map,
         rooms: server_rooms,
+        metas,
         objects,
         plans,
         known: rooms,
@@ -745,6 +754,7 @@ pub(crate) fn update_room_gesture(
         data: &data,
         map: &map,
         rooms: &server_rooms,
+        metas: &metas,
         objects: &objects,
         known: &known,
     };

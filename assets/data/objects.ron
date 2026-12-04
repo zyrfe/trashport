@@ -27,6 +27,10 @@
 //                  dishwasher. Room types in
 //                  rooms.ron require and reward objects by tag. A model's
 //                  `<tag>_N` sockets (seat_1, seat_2) count as that many places.
+// operated:        whether it takes a staff member to work it (default
+//                  false). A room whose type needs staff needs one of its
+//                  role per operated object, and they stand at its staff
+//                  socket, or its use socket if it has none
 // buildable:       whether players can place it (default true). Scenery a
 //                  scenario leaves lying about, like rubble, is false: it is
 //                  not in the build menu but can be bulldozed.
@@ -165,6 +169,7 @@
         cost: 1200,
         kind: research_bench,
         tags: ["workbench"],
+        operated: true,
     ),
     (
         id: "neon_sign",
@@ -191,6 +196,24 @@
         footprint: (1, 1),
         cost: 150,
         tags: ["sink"],
+    ),
+    (
+        id: "tentacle_washer",
+        name: "Tentacle Washer",
+        category: props,
+        model: Some("sink_unit"),
+        footprint: (1, 1),
+        cost: 150,
+        tags: ["sink", "tentacle_washer"],
+    ),
+    (
+        id: "head_scrubber",
+        name: "Head Scrubber",
+        category: props,
+        model: Some("sink_unit"),
+        footprint: (1, 1),
+        cost: 150,
+        tags: ["sink", "head_scrubber"],
     ),
     (
         id: "table_set",

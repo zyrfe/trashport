@@ -1,0 +1,11 @@
+// Same species and lighting so each job reads by its uniform alone.
+(
+    models: [
+        (model: "characters/axolotl", at: (-1.65, 0, 0), yaw: -8, staff: Some(Janitor)),
+        (model: "characters/axolotl", at: (-0.55, 0, 0), yaw: -8, staff: Some(Technician)),
+        (model: "characters/axolotl", at: (0.55, 0, 0), yaw: -8, staff: Some(Clerk)),
+        (model: "characters/axolotl", at: (1.65, 0, 0), yaw: -8, staff: Some(Cook)),
+    ],
+    azimuth: 3,
+    elevation: 23,
+)

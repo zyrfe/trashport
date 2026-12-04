@@ -6,6 +6,7 @@ use ::save::content::counted;
 use ::save::{SaveEntities, SavedContent, Section, replace};
 use bevy::prelude::*;
 use protocol::defs::GameData;
+use protocol::profile::PortProfile;
 use protocol::research::{Modifiers, ObjectUnlocks, PortCapabilities, ResearchState, RoomUnlocks};
 use protocol::rooms::RoomId;
 use serde::{Deserialize, Serialize};
@@ -104,6 +105,13 @@ impl Section for ResearchSection {
             .filter(|id| !known.contains(*id))
             .cloned()
             .collect();
+        // A class reward can change without any project or room ID changing.
+        // Refresh the room tool before a loaded (possibly paused) game is shown.
+        let class = crate::current_class(world.get_resource::<PortProfile>());
+        let rooms = crate::rules::room_unlocks(data, &lab.done_fn(), class);
+        if let Some(mut current) = world.get_resource_mut::<RoomUnlocks>() {
+            current.set_if_neq(rooms);
+        }
         if forgotten.is_empty() {
             return Vec::new();
         }

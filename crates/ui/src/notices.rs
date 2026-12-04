@@ -640,6 +640,9 @@ pub fn cursor_lines(
             }
         }
         _ => {
+            if preview.staff_spot.is_some() && preview.result.is_some() {
+                lines.push(("Footprints mark where staff stand".into(), TEXT));
+            }
             if let Some(Err(rejection)) = &preview.result {
                 lines.push((format!("\u{26D4} {rejection}"), BAD));
                 refused = true;

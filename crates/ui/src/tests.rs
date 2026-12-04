@@ -42,12 +42,12 @@ fn app() -> App {
 const ORIGIN: TilePos = TilePos::new(30, 40, 0);
 
 #[test]
-fn the_rooms_palette_offers_doors_and_can_return_to_room_designation() {
+fn room_inspector_opens_the_door_picker_and_arms_the_chosen_door() {
     use buildtools::{ActiveTool, RoomMode, RoomTool, Tool};
     use toolbar::{Choice, RoomOption};
 
-    let mut app = app();
-    app.insert_resource(ActiveTool { tool: Tool::Rooms, ..default() })
+    let (mut app, room) = room_app();
+    app.insert_resource(ActiveTool { tool: Tool::Select, ..default() })
         .init_resource::<RoomTool>()
         .add_message::<notices::Explain>()
         .add_observer(toolbar::on_toolbar_activate)
@@ -56,8 +56,17 @@ fn the_rooms_palette_offers_doors_and_can_return_to_room_designation() {
     app.world_mut().spawn(toolbar::OptionRow);
     app.update();
 
-    click::<RoomOption>(&mut app, |o| *o == RoomOption::Mode(RoomMode::Door));
-    assert_eq!(app.world().resource::<RoomTool>().mode, RoomMode::Door);
+    assert_eq!(app.world().resource::<Selection>().entity, Some(room));
+    click::<RoomOption>(&mut app, |o| *o == RoomOption::Mode(RoomMode::ChooseDoor));
+    assert_eq!(app.world().resource::<ActiveTool>().tool, Tool::Rooms);
+    assert_eq!(app.world().resource::<RoomTool>().mode, RoomMode::ChooseDoor);
+    let data = app.world().resource::<GameData>();
+    let frame = data.wall_ids().find(|&id| data.wall(id).unwrap().id == "open_doorframe").unwrap();
+    assert_eq!(app.world().resource::<ActiveTool>().doorway(app.world().resource::<RoomTool>(), data), None);
+    click::<Choice>(&mut app, |c| *c == Choice::Door(frame));
+    assert_eq!(app.world().resource::<ActiveTool>().doorway(
+        app.world().resource::<RoomTool>(), app.world().resource::<GameData>()), Some(frame));
+    click::<RoomOption>(&mut app, |o| *o == RoomOption::Mode(RoomMode::Designate));
     click::<Choice>(&mut app, |c| matches!(c, Choice::Room(id) if id == "restroom"));
     let rooms = app.world().resource::<RoomTool>();
     assert_eq!(rooms.mode, RoomMode::Designate);
@@ -74,6 +83,7 @@ fn slot(good: &str, price: i64) -> StockSlot {
         incoming: 0,
         due: None,
         cannot_afford: false,
+        next_good: None,
     }
 }
 
@@ -1861,4 +1871,38 @@ fn arrows_move_the_keyboard_between_buttons() {
     assert_eq!(focused(&mut app), Some(MenuButton::NewGame));
     tap(&mut app, KeyCode::ArrowUp);
     assert_eq!(focused(&mut app), Some(MenuButton::Quit), "wraps round");
+}
+
+#[test]
+fn cabinet_picker_lists_species_appeal_and_requests_the_selected_good() {
+    let mut app = app();
+    let cabinet = spawn_cabinet(&mut app);
+    select(&mut app, Some(cabinet));
+    let button_with_label = |app: &mut App, label: &str| {
+        let world = app.world_mut();
+        world.query::<(&Text, &ChildOf)>().iter(world)
+            .find(|(text, _)| text.0 == label).map(|(_, parent)| parent.parent()).unwrap()
+    };
+    let open = button_with_label(&mut app, "Choose shelf item…");
+    app.world_mut().trigger(Activate { entity: open });
+    app.update();
+    let pick = button_with_label(&mut app, "Gill Tea · liked by Axolotl");
+    app.world_mut().trigger(Activate { entity: pick });
+    app.update();
+    assert!(matches!(sent(&mut app).as_slice(),
+        [EconomyCommand::SetShelfGood {object, good, ..}] if *object == ORIGIN && good == "gill_tea"));
+}
+
+#[test]
+fn move_in_the_equipment_inspector_picks_up_the_selected_cabinet() {
+    let mut app = app();
+    let cabinet = spawn_cabinet(&mut app);
+    select(&mut app, Some(cabinet));
+    click::<inspector::MoveEquipment>(&mut app, |_| true);
+    let active = app.world().resource::<buildtools::ActiveTool>();
+    assert_eq!(active.tool, buildtools::Tool::Move(cabinet));
+    assert_eq!(
+        active.rotation,
+        app.world().get::<PlacedObject>(cabinet).unwrap().rotation
+    );
 }

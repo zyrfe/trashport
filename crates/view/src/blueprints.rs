@@ -2,8 +2,8 @@
 //! technician.
 //!
 //! Work to add is drawn in see-through blueprint blue: a floor tile as a
-//! flat tile, a wall as a pane where it will stand, an object as its own
-//! model (or its placeholder box) tinted blue. Work to take away is drawn
+//! flat tile, a wall as a pane where it will stand, a doorway as its frame,
+//! an object as its own model (or its placeholder box). Work to take away is drawn
 //! in red over what is there: a floor tile, a wall, or a box round the
 //! object to take apart. Every floor tile and wall shares one mesh and
 //! material each, so thousands of them batch.
@@ -14,7 +14,7 @@ use bevy::prelude::*;
 use camera::LevelMember;
 use content::ModelMetas;
 use protocol::build::{Blueprint, BlueprintWork, PlacedObject, footprint_center};
-use protocol::coords::{EdgeAxis, WALL_HEIGHT, WALL_THICKNESS};
+use protocol::coords::{Edge, EdgeAxis, WALL_HEIGHT, WALL_THICKNESS};
 use protocol::defs::GameData;
 
 use crate::objects::{ModelSpawner, placeholder_height};
@@ -68,7 +68,7 @@ impl FromWorld for BlueprintAssets {
     }
 }
 
-/// A blueprint whose object model is drawn once its parts have loaded.
+/// A blueprint whose model is drawn once its parts have loaded.
 #[derive(Component)]
 pub struct BlueprintModel {
     path: String,
@@ -105,30 +105,33 @@ pub(crate) fn add_blueprint_visual(
             ));
         }
         BlueprintWork::Wall { edge, wall } => {
-            let material = if wall.is_none() {
-                assets.remove.clone()
+            if let Some(path) = data.wall(*wall).filter(|def| def.passable).and_then(crate::wall_model)
+                && models.model_exists(&path)
+            {
+                entity.insert((
+                    crate::mesh::panel_transform(*edge, WALL_HEIGHT),
+                    BlueprintModel { path, drawn: false },
+                ));
             } else {
-                assets.plan_wall.clone()
-            };
-            let turn = match edge.axis {
-                EdgeAxis::X => 0.0,
-                EdgeAxis::Z => std::f32::consts::FRAC_PI_2,
-            };
-            // A hair bigger than a wall, so a wall to take down shows red.
-            entity.insert((
-                Transform::from_translation(edge.center() + Vec3::Y * (WALL_HEIGHT * 0.5))
-                    .with_rotation(Quat::from_rotation_y(turn))
-                    .with_scale(Vec3::new(1.0, 1.01, 1.15)),
-                Mesh3d(assets.wall.clone()),
-                MeshMaterial3d(material),
-                bevy::light::NotShadowCaster,
-            ));
+                entity.insert(wall_marker(*edge, wall.is_none(), &assets));
+            }
         }
-        BlueprintWork::Object { object, .. } => {
+        BlueprintWork::MoveDoor { from, to, .. } => {
+            entity.insert(Transform::default());
+            entity.with_child(wall_marker(*from, true, &assets));
+            entity.with_child(wall_marker(*to, false, &assets));
+        }
+        BlueprintWork::MoveObject { object, .. } | BlueprintWork::Object { object, .. } => {
             entity.insert(object_transform(object));
             let Some(def) = data.object(&object.def) else {
                 return;
             };
+            let footprint = def.footprint();
+            entity.insert(crate::Pickable3d::new(
+                Vec3::new(-(footprint.w as f32) * 0.5, 0.0, -(footprint.d as f32) * 0.5),
+                Vec3::new(footprint.w as f32 * 0.5, placeholder_height(def, &metas), footprint.d as f32 * 0.5),
+                crate::PickKind::Object,
+            ));
             let path = def.model_path();
             if models.model_exists(&path) {
                 entity.insert(BlueprintModel { path, drawn: false });
@@ -169,13 +172,28 @@ pub(crate) fn add_blueprint_visual(
     }
 }
 
+fn wall_marker(edge: Edge, removal: bool, assets: &BlueprintAssets) -> impl Bundle {
+    let turn = match edge.axis {
+        EdgeAxis::X => 0.0,
+        EdgeAxis::Z => std::f32::consts::FRAC_PI_2,
+    };
+    let material = if removal { &assets.remove } else { &assets.plan_wall };
+    (
+        Transform::from_translation(edge.center() + Vec3::Y * (WALL_HEIGHT * 0.5))
+            .with_rotation(Quat::from_rotation_y(turn))
+            .with_scale(Vec3::new(1.0, 1.01, 1.15)),
+        Mesh3d(assets.wall.clone()),
+        MeshMaterial3d(material.clone()),
+        bevy::light::NotShadowCaster,
+    )
+}
+
 fn object_transform(object: &PlacedObject) -> Transform {
     Transform::from_translation(footprint_center(object.origin, object.size) + Vec3::Y * 0.01)
         .with_rotation(Quat::from_rotation_y(object.rotation.yaw()))
 }
 
-/// Draws blueprint objects as their own model in blueprint blue, once the
-/// model's parts have loaded.
+/// Draws planned objects and door frames in blueprint blue once their model loads.
 pub(crate) fn draw_blueprint_models(
     mut commands: Commands,
     asset_server: Res<AssetServer>,

@@ -62,7 +62,7 @@ Headless area crates (`content`, `net`, `portmap`, `clock`, `grid`, `build`, `na
 - Walls sit on tile edges, centred on the grid line. Each edge is stored once.
 - Fixed simulation tick of 10 per second. Game speed runs more ticks.
 - Content is data. Adding a cabinet, good, ship or species should mean editing a RON file and adding a model, not writing code.
-- The window starts maximized, never fullscreen.
+- The window remembers its last placement and maximized state; the first launch starts maximized, never fullscreen. `--window` and `--offscreen` runs do not read or change these preferences.
 - No OS dialogs or blocking prompts. Confirmations are drawn in the game's own UI.
 
 ## Asset contract

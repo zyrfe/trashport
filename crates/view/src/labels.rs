@@ -38,6 +38,10 @@ pub struct WorldAnchor {
     pub height: f32,
 }
 
+/// World-space base for a label attached to a specific part of its target.
+#[derive(Component)]
+pub(crate) struct AnchorPoint(pub Vec3);
+
 /// Places on screen, in logical pixels, where world labels must not show:
 /// under a toast or the guide's marker, which would otherwise sit on top of
 /// them in a muddle. Set each frame by the interface; a label overlapping
@@ -383,6 +387,7 @@ pub(crate) fn place_anchors(
     )>,
     mut anchors: Query<(
         &WorldAnchor,
+        Option<&AnchorPoint>,
         Option<&AnchorOffset>,
         &mut Node,
         &mut Visibility,
@@ -405,12 +410,12 @@ pub(crate) fn place_anchors(
         .collect();
     // Viewport positions are in logical pixels; UI positions are scaled.
     let scale = ui_scale.map_or(1.0, |s| s.0).max(0.01);
-    for (anchor, offset, mut node, mut visibility, computed) in &mut anchors {
+    for (anchor, base, offset, mut node, mut visibility, computed) in &mut anchors {
         let placed = targets.get(anchor.target).ok().and_then(|(target, shown)| {
             if !shown.get() {
                 return None;
             }
-            let point = target.translation() + Vec3::Y * anchor.height;
+            let point = base.map_or_else(|| target.translation(), |point| point.0) + Vec3::Y * anchor.height;
             if crate::occlusion::wall_between(&grid, eye, point, wall_height, top_level)
                 || crate::occlusion::floor_between(&grid, eye, point, top_level)
                 || crate::occlusion::box_between(

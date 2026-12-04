@@ -1,0 +1,8 @@
+(
+    id: "cook_toque",
+    category: "props",
+    bounds: (min: (-0.2404, 0.0, -0.2502), max: (0.2864, 0.3028, 0.2502)),
+    sockets: {},
+    animations: [],
+    triangles: 2038,
+)

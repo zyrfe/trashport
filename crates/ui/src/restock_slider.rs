@@ -76,7 +76,7 @@ pub struct RestockRoom {
 impl RestockRoom {
     pub fn of(slot: &StockSlot, unit_cost: Money, balance: Money) -> Self {
         let have = (slot.units + slot.incoming).min(slot.capacity);
-        let room = slot.shortfall();
+        let room = if slot.next_good.is_some() { 0 } else { slot.shortfall() };
         Self {
             have,
             capacity: slot.capacity,
@@ -229,6 +229,9 @@ pub fn restock_slider(index: usize, width: f32) -> impl Bundle {
 /// The label under the slider.
 fn label(room: &RestockRoom, chosen: u32, cost: Money, unit: &str, slot: &StockSlot) -> (String, Color) {
     let unit = crate::inspector::plural(unit, chosen);
+    if slot.next_good.is_some() {
+        return ("Restocking resumes with the next shelf item".into(), MUTED);
+    }
     if slot.incoming > 0 {
         return ("An order is on its way".into(), MUTED);
     }
@@ -381,6 +384,7 @@ mod tests {
             incoming,
             due: None,
             cannot_afford: false,
+            next_good: None,
         }
     }
 

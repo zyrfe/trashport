@@ -22,6 +22,7 @@
 [
     (
         id: "sludge_fizz",
+        favorites: ["toad"],
         name: "Sludge Fizz",
         kind: Drink,
         unit: "can",
@@ -32,6 +33,7 @@
     ),
     (
         id: "nebula_nectar",
+        favorites: ["octopod"],
         name: "Nebula Nectar",
         kind: Drink,
         unit: "bottle",
@@ -42,6 +44,7 @@
     ),
     (
         id: "brine_shake",
+        favorites: ["axolotl"],
         name: "Brine Shake",
         kind: Drink,
         unit: "cup",
@@ -52,6 +55,7 @@
     ),
     (
         id: "grub_roll",
+        favorites: ["toad"],
         name: "Grub Roll",
         kind: Food,
         unit: "roll",
@@ -62,6 +66,7 @@
     ),
     (
         id: "void_noodles",
+        favorites: ["octopod"],
         name: "Void Noodles",
         kind: Food,
         unit: "tub",
@@ -72,6 +77,7 @@
     ),
     (
         id: "crater_chips",
+        favorites: ["bruiser"],
         name: "Crater Chips",
         kind: Food,
         unit: "bag",
@@ -82,6 +88,7 @@
     ),
     (
         id: "jam_geode",
+        favorites: ["shaggy"],
         name: "Jam Geode",
         kind: Food,
         unit: "nodule",
@@ -92,6 +99,7 @@
     ),
     (
         id: "sun_salt",
+        favorites: ["lizard"],
         name: "Sun Salt",
         kind: Food,
         unit: "nugget",
@@ -252,5 +260,55 @@
         fair_price: 1.50,
         default_price: 1.35,
         description: "Smells awful, goes fast.",
+    ),
+    (
+        id: "moon_kelp_wrap", name: "Moon Kelp Wrap", kind: Food, unit: "wrap",
+        wholesale: 3.00, fair_price: 8.00, default_price: 8.00,
+        favorites: ["axolotl"],
+    ),
+    (
+        id: "ember_egg", name: "Ember Egg", kind: Food, unit: "egg",
+        wholesale: 4.00, fair_price: 10.00, default_price: 10.00,
+        favorites: ["lizard"],
+    ),
+    (
+        id: "fuzzfruit_tart", name: "Fuzzfruit Tart", kind: Food, unit: "tart",
+        wholesale: 5.00, fair_price: 12.00, default_price: 12.00,
+        favorites: ["shaggy"],
+    ),
+    (
+        id: "sucker_pops", name: "Sucker Pops", kind: Food, unit: "bag",
+        wholesale: 6.00, fair_price: 14.00, default_price: 14.00,
+        favorites: ["octopod"],
+    ),
+    (
+        id: "molt_malt", name: "Molt Malt", kind: Drink, unit: "bottle",
+        wholesale: 7.00, fair_price: 16.00, default_price: 16.00,
+        favorites: ["lizard"],
+    ),
+    (
+        id: "comet_cocoa", name: "Comet Cocoa", kind: Drink, unit: "mug",
+        wholesale: 8.00, fair_price: 18.00, default_price: 18.00,
+        favorites: ["shaggy"],
+    ),
+    (
+        id: "iron_tonic", name: "Iron Tonic", kind: Drink, unit: "can",
+        wholesale: 9.00, fair_price: 20.00, default_price: 20.00,
+        favorites: ["bruiser"],
+    ),
+    (
+        id: "pond_punch", name: "Pond Punch", kind: Drink, unit: "cup",
+        wholesale: 10.00, fair_price: 22.00, default_price: 22.00,
+        favorites: ["toad"],
+    ),
+    (
+        id: "gill_tea", name: "Gill Tea", kind: Drink, unit: "cup",
+        wholesale: 11.00, fair_price: 24.00, default_price: 24.00,
+        favorites: ["axolotl"],
+    ),
+    (
+        id: "ink_soda", name: "Ink Soda", kind: Drink, unit: "can",
+        wholesale: 12.00, fair_price: 26.00, default_price: 26.00,
+        favorites: ["octopod"],
     ),
 ]

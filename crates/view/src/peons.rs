@@ -23,6 +23,7 @@ use protocol::build::PlacedObject;
 use protocol::peons::{Activity, Occupying, Peon, PeonMotion, PeonRole, PeonStatus};
 
 use crate::characters::{Action, Gait};
+use crate::hats::CharacterOutfit;
 use crate::picking::{PickKind, Pickable3d};
 use crate::sidecars::Sidecars;
 use crate::{ModelSpawner, placeholder_color};
@@ -139,6 +140,20 @@ pub(crate) fn add_peon_visual(
             ..default()
         },
     ));
+    if let Some(species) = species {
+        let outfit = match peon.role {
+            PeonRole::Staff { role } => Some(CharacterOutfit::Staff {
+                role,
+                model: species.model.clone(),
+            }),
+            PeonRole::Crew { .. } | PeonRole::Passenger { .. } => {
+                CharacterOutfit::visitor(&species.model, &peon.name)
+            }
+        };
+        if let Some(outfit) = outfit {
+            commands.entity(add.entity).insert(outfit);
+        }
+    }
     if matches!(peon.role, PeonRole::Passenger { .. }) {
         commands.entity(add.entity).with_child((
             Mesh3d(ring.mesh.clone()),

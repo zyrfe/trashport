@@ -58,7 +58,7 @@ use protocol::clock::GameClock;
 use protocol::coords::TilePos;
 use protocol::defs::{GameData, ObjectDef, ObjectLayer};
 use protocol::economy::{
-    EconomyCommand, GoodDef, GoodKind, Ledger, LedgerPeriod, Money, PortSettings, RoomLedger, Sold,
+    EconomyCommand, GoodDef, GoodKind, Ledger, LedgerPeriod, Money, PortSettings, RoomLedger, ShopSale, Sold,
     Stock, StockSlot, Wallet,
 };
 use protocol::feedback::CommandRejected;
@@ -88,6 +88,8 @@ impl Plugin for EconomyPlugin {
             .replicate_resource::<Ledger>()
             .replicate_resource::<PortSettings>()
             .add_client_message::<EconomyCommand>(Channel::Ordered)
+            .add_server_message::<ShopSale>(Channel::Unreliable)
+            .make_message_independent::<ShopSale>()
             .add_message::<Sold>()
             .add_message::<SaleBooked>()
             .add_message::<room_books::SaleRefunded>()
@@ -501,6 +503,7 @@ pub fn new_stock(def: &ObjectDef, data: &GameData, modifiers: Option<&Modifiers>
                 incoming: 0,
                 due: None,
                 cannot_afford: false,
+                next_good: None,
             }
         })
         .collect();
@@ -518,7 +521,7 @@ pub fn resize(
 ) -> bool {
     let mut changed = false;
     for (slot, stock_def) in stock.slots.iter_mut().zip(&def.stocks) {
-        if slot.good != stock_def.good {
+        if slot.good != stock_def.good && def.cabinet_kind().is_none() {
             continue;
         }
         let capacity = slot_capacity(stock_def.capacity, data.good(&slot.good), modifiers);
@@ -647,6 +650,13 @@ pub fn choose_purchase(
     tolerance: f64,
     pick: f64,
 ) -> Choice {
+    choose_for_species(stock, data, kind, tolerance, pick, "")
+}
+
+pub fn choose_for_species(
+    stock: &Stock, data: &impl Pricing, kind: GoodKind,
+    tolerance: f64, pick: f64, species: &str,
+) -> Choice {
     let tolerance = tolerance * factor(data.modifiers(), Factor::PriceTolerance);
     let data = data.game_data();
     let mut sold_here = false;
@@ -662,6 +672,9 @@ pub fn choose_purchase(
         }
         if slot.price <= price_limit(good.fair_price, tolerance) {
             acceptable.push(index);
+            if good.favorites.iter().any(|id| id == species) {
+                acceptable.extend([index, index]);
+            }
         } else {
             let ratio = slot.price.0 as f64 / good.fair_price.0.max(1) as f64;
             if closest.is_none_or(|(_, best)| ratio < best) {
@@ -704,6 +717,7 @@ pub struct Till<'w> {
     /// The goods, with research's modifiers. Derefs to [`GameData`].
     pub data: Catalog<'w>,
     pub sold: MessageWriter<'w, Sold>,
+    shop_sales: MessageWriter<'w, ToClients<ShopSale>>,
     pub booked: MessageWriter<'w, SaleBooked>,
     pub refunded: MessageWriter<'w, room_books::SaleRefunded>,
 }
@@ -737,6 +751,12 @@ impl Till<'_> {
             at: sale_at.at,
             sale,
         });
+        if sale_at.buyer.is_some() {
+            self.shop_sales.write(ToClients {
+                targets: SendTargets::All,
+                message: ShopSale { at: sale_at.at },
+            });
+        }
         self.sold.write(Sold {
             buyer: sale_at.buyer,
             object: sale_at.object,
@@ -859,13 +879,15 @@ fn check_build_funds(
     mut pending: ResMut<PendingRefund>,
 ) {
     let cost = Money::credits(request.cost());
+    let credit = Money::credits(request.plan.blueprint_refund());
+    let due = cost - credit;
     if let Some(wallet) = wallet
-        && wallet.balance < cost
+        && due > Money::ZERO && wallet.balance < due
     {
-        request.event_mut().refuse(not_enough(cost, &wallet));
+        request.event_mut().refuse(not_enough(due, &wallet));
         return;
     }
-    let refund = request
+    let refund: Money = request
         .plan
         .changes
         .iter()
@@ -876,15 +898,13 @@ fn check_build_funds(
             BuildChange::Floor { tile, floor } if floor.is_none() => data
                 .floor(grid.floor(*tile))
                 .map_or(Money::ZERO, |def| refund_for(def.cost)),
-            BuildChange::Wall { edge, wall } if wall.is_none() => data
+            BuildChange::Wall { edge, wall } if wall.is_none() && !matches!(request.command, protocol::build::BuildCommand::MoveDoor { .. }) => data
                 .wall(grid.wall(*edge))
                 .map_or(Money::ZERO, |def| refund_for(def.cost)),
-            // Called off before it was built: all of it back.
-            BuildChange::CancelBlueprint { refund, .. } => Money::credits(*refund),
             _ => Money::ZERO,
         })
         .sum();
-    pending.0 = Some(refund);
+    pending.0 = Some(refund + credit);
 }
 
 /// Charges an applied build and pays its refund.
@@ -1048,6 +1068,18 @@ fn auto_restock(
 ) {
     for mut stock in &mut stocks {
         for index in 0..stock.slots.len() {
+            if let Some(id) = &stock.slots[index].next_good {
+                if let Some(next) = data.good(id) {
+                    if stock.slots[index].units != 0 || stock.slots[index].incoming != 0 {
+                        continue;
+                    }
+                    let slot = &mut stock.slots[index];
+                    slot.good.clone_from(&next.id);
+                    slot.price = next.default_price;
+                    slot.cannot_afford = false;
+                }
+                stock.slots[index].next_good = None;
+            }
             let slot = &stock.slots[index];
             let Some(good) = data.good(&slot.good) else {
                 continue;
@@ -1133,6 +1165,20 @@ fn receive_economy_commands(
                 Ok(entity)
             };
             match message {
+                EconomyCommand::SetShelfGood { object, slot, good } => {
+                    let entity = slot_of(*object, *slot)?;
+                    let kind = index.get(entity).and_then(|o| data.object(&o.def))
+                        .and_then(ObjectDef::cabinet_kind).ok_or("Select a food or drink cabinet")?;
+                    let selected = data.good(good).filter(|g| g.kind == kind)
+                        .ok_or("That item does not belong in this cabinet")?;
+                    let mut stock = stocks.get_mut(entity).map_err(|e| e.to_string())?;
+                    if stock.slots.iter().enumerate().any(|(i, s)| i != *slot &&
+                        (s.good == *good || s.next_good.as_ref() == Some(good))) {
+                        return Err("Another shelf already carries that item".into());
+                    }
+                    let shelf = &mut stock.slots[*slot];
+                    shelf.next_good = (shelf.good != selected.id).then(|| selected.id.clone());
+                }
                 EconomyCommand::SetPrice {
                     object,
                     slot,
@@ -1166,6 +1212,9 @@ fn receive_economy_commands(
                     let entity = slot_of(*object, *slot)?;
                     let mut stock = stocks.get_mut(entity).map_err(|e| e.to_string())?;
                     let slot = &mut stock.slots[*slot];
+                    if slot.next_good.is_some() {
+                        return Err("This shelf is selling through before switching items".into());
+                    }
                     let good = data
                         .good(&slot.good)
                         .ok_or_else(|| format!("Unknown good `{}`", slot.good))?;

@@ -69,7 +69,7 @@ pub(crate) fn rooms_list_panel() -> impl Bundle {
         RoomsListPanel,
         Node {
             position_type: PositionType::Absolute,
-            left: px(12),
+            right: px(12),
             top: px(152),
             width: px(WIDTH),
             max_height: percent(66),

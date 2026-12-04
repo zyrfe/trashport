@@ -600,45 +600,42 @@ fn a_diner_cooks_serves_and_seats_its_customers_in_turn() {
 }
 
 #[test]
-fn a_restroom_has_one_in_the_toilet_at_a_time_then_the_sink() {
+fn restroom_queues_outside_until_the_previous_patron_has_washed_and_left() {
     let mut port = Port::new();
     concourse(&mut port);
     let (room, toilet, sink) = restroom(&mut port);
+    let extra = port.place("toilet_stall", 42, 16, 0);
     port.app.update();
     assert!(port.working(room), "{:?}", port.status(room));
     let first = port.passenger(needs(|n| n.toilet = 95));
     let second = port.passenger(needs(|n| n.toilet = 90));
     let mut queued = false;
     port.run_until(3000, "both relieved", |port| {
-        let in_stall: Vec<Entity> = [first, second]
-            .into_iter()
-            .filter(|&p| {
-                matches!(
-                    port.task(p),
-                    Some(Task::Visit {
-                        stage: visit::Stage::Use {
-                            kind: visit::UseKind::Toilet,
-                            ..
-                        },
-                        ..
-                    })
-                )
-            })
-            .collect();
-        assert!(in_stall.len() <= 1, "one in the stall at a time");
+        let inside = [first, second].into_iter().filter(|&p| {
+            let pos = port.world().get::<PeonMotion>(p).unwrap().pos;
+            rect(40, 16, 43, 19).contains(TilePos::from_world(pos, 0))
+        }).count();
+        assert!(inside <= 1, "only one patron inside the whole restroom");
+        let room_entity = port.world().resource::<Rooms>().get(room).unwrap().entity();
+        if inside == 1 {
+            assert!(port.world().get::<protocol::rooms::RestroomOccupied>(room_entity).is_some());
+        }
         queued |= [first, second]
             .iter()
             .any(|&p| port.status_of(p).activity == Activity::Queuing);
         port.life().stats.sink_uses == 2
     });
     assert!(queued, "the second waited in line");
-    let toilet_uses = port.used.iter().filter(|u| u.object == toilet).count();
+    let toilet_uses = port.used.iter().filter(|u| u.object == toilet || u.object == extra).count();
     let sink_uses = port.used.iter().filter(|u| u.object == sink).count();
     assert_eq!((toilet_uses, sink_uses), (2, 2));
     for p in [first, second] {
         assert_eq!(port.status_of(p).needs.toilet, 0);
     }
-    port.run(5);
+    let room_entity = port.world().resource::<Rooms>().get(room).unwrap().entity();
+    port.run_until(500, "restroom sign reads Empty after the last guest exits", |port| {
+        port.world().get::<protocol::rooms::RestroomOccupied>(room_entity).is_none()
+    });
     assert!(port.claims().uses.is_empty());
 }
 
@@ -1473,7 +1470,7 @@ fn every_stocked_object_sells_on_its_own() {
         let objects: Vec<(&str, i32, i32)> = if kind == "shop" {
             vec![(object, 10, 12), (object, 10, 14)]
         } else {
-            vec![(object, 10, 12)]
+            vec![(object, 10, 13)]
         };
         room_with(&mut port, kind, &objects);
         let mut wanting = Needs::default();
@@ -1733,4 +1730,107 @@ fn a_kitchen_without_a_cook_turns_the_diners_customers_away() {
         Some(diner),
         "a diner that is not working takes nobody"
     );
+}
+
+#[test]
+fn waiting_shoppers_can_change_to_a_newly_opened_cabinet() {
+    let mut port = Port::new();
+    concourse(&mut port);
+    let original = port.place("drink_cabinet", 36, 20, 0);
+    port.stock_all();
+    for _ in 0..12 { port.passenger(needs(|n| n.thirst = 95)); }
+    port.run_until(700, "long line at the only cabinet", |p| p.claims().line_len(original) >= 6);
+    let queued = port.claims().queues[&original].clone();
+    let other = port.place("drink_cabinet", 38, 20, 0);
+    port.stock_all();
+    port.run_until(400, "waiting patron switched cabinets", |p| queued.iter().any(|e|
+        p.claims().place(other, *e).is_some() && p.claims().place(original, *e).is_none()
+    ));
+}
+
+#[test]
+fn patrons_already_waiting_outside_can_switch_to_a_second_restroom() {
+    let mut port = Port::new();
+    concourse(&mut port);
+    let (first, _, _) = restroom(&mut port);
+    let first_line = port.world().resource::<Rooms>().get(first).unwrap().entity();
+    for _ in 0..8 { port.passenger(needs(|n| n.toilet = 95)); }
+    port.run_until(700, "a restroom queue", |p| p.claims().line_len(first_line) >= 6);
+    let waiting = port.claims().queues[&first_line].clone();
+    let door = Doorway { side: Side::South, offset: 1, width: 1 };
+    let second = port.bay("restroom", rect(44, 16, 47, 19), &[], Some(door));
+    port.place("toilet_stall", 44, 16, 0);
+    port.place("sink_unit", 47, 17, 3);
+    port.run_until(700, "a waiting patron changes restroom", |p|
+        waiting.iter().any(|&e| matches!(p.task(e), Some(Task::Visit {room, ..}) if room == second)
+            && p.claims().place(first_line, e).is_none()));
+}
+
+/// A tinker shed at x 40..=44, z 14..=18, open to the south, with two
+/// Tinkering Benches along the back wall. Returns the room and the benches.
+fn tinker_shed(port: &mut Port) -> (RoomId, Entity, Entity) {
+    let room = port.bay("workshop", rect(40, 14, 44, 19), &[Side::South], None);
+    let first = port.place("research_bench", 40, 14, 0);
+    let second = port.place("research_bench", 43, 14, 0);
+    (room, first, second)
+}
+
+/// The bench `researcher` is working, if any.
+fn bench_of(port: &Port, researcher: Entity) -> Option<Entity> {
+    match port.task(researcher) {
+        Some(Task::Serve {
+            post,
+            station: Station::Bench,
+            ..
+        }) => Some(post),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_tinker_shed_needs_a_researcher_at_each_bench() {
+    use protocol::rooms::{Operated, RoomProblem};
+
+    let mut port = Port::new();
+    concourse(&mut port);
+    let (room, first, second) = tinker_shed(&mut port);
+    port.run(10);
+    assert_eq!(
+        port.status(room).problems,
+        [RoomProblem::NoStaff {
+            role: "researcher".into(),
+            have: 0,
+            need: 2
+        }],
+        "one researcher per bench"
+    );
+
+    let one = port.hire(StaffRole::Researcher);
+    port.run_until(600, "the researcher at a bench", |port| {
+        bench_of(port, one).is_some()
+    });
+    port.run(10);
+    assert_eq!(port.member(one).room, Some(room), "assigned automatically");
+    assert_eq!(port.status_of(one).activity, Activity::Working);
+    let worked = bench_of(&port, one).unwrap();
+    let idle = if worked == first { second } else { first };
+    assert!(port.world().get::<Operated>(worked).is_some());
+    assert!(port.world().get::<Operated>(idle).is_none());
+    assert_eq!(
+        port.status(room).problems,
+        [RoomProblem::NoStaff {
+            role: "researcher".into(),
+            have: 1,
+            need: 2
+        }]
+    );
+
+    let two = port.hire(StaffRole::Researcher);
+    port.run_until(600, "the second researcher at the other bench", |port| {
+        bench_of(port, two) == Some(idle)
+    });
+    port.run(10);
+    assert_eq!(bench_of(&port, one), Some(worked), "the first stays put");
+    assert!(port.world().get::<Operated>(idle).is_some());
+    assert!(port.working(room), "{:?}", port.status(room));
 }

@@ -31,6 +31,7 @@ fn slot(good: &str, units: u32, price: Money, auto: bool) -> StockSlot {
         incoming: 0,
         due: None,
         cannot_afford: false,
+        next_good: None,
     }
 }
 

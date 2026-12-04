@@ -19,7 +19,7 @@ use build::{Blueprints, BuildContext, BuildPlan, BuildRejection, ObjectIndex, Ta
 use camera::{CameraSystems, CursorOnPlane, PointerOverUi, WorldRightClick};
 use content::ModelMetas;
 use grid::Grid;
-use protocol::build::{BuildCommand, FloorId, WallId, footprint_rect, origin_centered_on};
+use protocol::build::{BuildCommand, PlacedObject, FloorId, WallId, footprint_rect, origin_centered_on};
 use protocol::coords::{
     Edge, Level, Rotation, TilePos, TileRect, Vertex, WallRun, level_floor_y,
 };
@@ -33,6 +33,7 @@ use view::mesh::{Faces, MeshBuilder};
 pub mod carry;
 mod ghost;
 mod picking;
+mod queue_tool;
 pub mod room_tool;
 pub mod selection;
 
@@ -46,6 +47,7 @@ impl Plugin for BuildToolsPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(carry::CarryPlugin);
         app.init_resource::<ActiveTool>()
+            .init_resource::<queue_tool::Stroke>()
             .init_resource::<Selection>()
             .init_resource::<Gesture>()
             .init_resource::<Preview>()
@@ -72,12 +74,12 @@ impl Plugin for BuildToolsPlugin {
                     room_tool::send_pending_rooms,
                     selection::click_to_select,
                     selection::drop_stale_selection,
-                    validate_preview,
+                    (validate_preview, confirm_move).chain(),
                     update_ghost,
                     update_ghost_model,
                     ghost::update_room_ghost,
                     ghost::update_room_highlight,
-                    draw_cursor_grid,
+                    (queue_tool::paint, queue_tool::draw, draw_cursor_grid).chain(),
                     selection::draw_selection,
                 )
                     .chain()
@@ -101,50 +103,59 @@ pub enum Tool {
     Object,
     /// Blocking out and designating rooms.
     Rooms,
+    Queue,
     Bulldoze,
+    Move(Entity),
 }
 
 impl Tool {
-    pub const ALL: [Tool; 6] = [
+    pub const ALL: [Tool; 7] = [
         Tool::Select,
         Tool::Floor,
         Tool::Wall,
         Tool::Object,
         Tool::Rooms,
+        Tool::Queue,
         Tool::Bulldoze,
     ];
 
     pub fn label(self) -> &'static str {
         match self {
+            Tool::Move(_) => "Move",
             Tool::Select => "Select",
             Tool::Floor => "Floor",
             Tool::Wall => "Wall",
             Tool::Object => "Objects",
             Tool::Rooms => "Rooms",
+            Tool::Queue => "Queue",
             Tool::Bulldoze => "Bulldoze",
         }
     }
 
-    pub fn hotkey(self) -> KeyCode {
-        match self {
+    pub fn hotkey(self) -> Option<KeyCode> {
+        Some(match self {
+            Tool::Move(_) => return None,
             Tool::Select => KeyCode::Digit1,
             Tool::Floor => KeyCode::Digit2,
             Tool::Wall => KeyCode::Digit3,
             Tool::Object => KeyCode::Digit4,
             Tool::Rooms => KeyCode::Digit5,
-            Tool::Bulldoze => KeyCode::Digit6,
-        }
+            Tool::Queue => KeyCode::Digit6,
+            Tool::Bulldoze => KeyCode::KeyX,
+        })
     }
 
-    /// The number shown on the toolbar.
-    pub fn key_label(self) -> u8 {
+    /// The shortcut shown on the toolbar.
+    pub fn key_label(self) -> &'static str {
         match self {
-            Tool::Select => 1,
-            Tool::Floor => 2,
-            Tool::Wall => 3,
-            Tool::Object => 4,
-            Tool::Rooms => 5,
-            Tool::Bulldoze => 6,
+            Tool::Move(_) => "",
+            Tool::Select => "1",
+            Tool::Floor => "2",
+            Tool::Wall => "3",
+            Tool::Object => "4",
+            Tool::Rooms => "5",
+            Tool::Queue => "6",
+            Tool::Bulldoze => "X",
         }
     }
 }
@@ -168,7 +179,7 @@ impl ActiveTool {
     /// The doorway currently held from either construction palette.
     pub fn doorway(&self, rooms: &RoomTool, data: &GameData) -> Option<WallId> {
         match self.tool {
-            Tool::Rooms if rooms.mode == RoomMode::Door => room_tool::doorway_wall(data),
+            Tool::Rooms if rooms.mode == RoomMode::Door && data.wall_passable(rooms.door) => Some(rooms.door),
             Tool::Wall if data.wall_passable(self.wall) => Some(self.wall),
             _ => None,
         }
@@ -186,7 +197,9 @@ pub enum Gesture {
     Edges {
         start: Vertex,
     },
+    Queue,
     Door(Edge),
+    MoveDoor(Edge),
     /// The tile or wall edge where demolition began.
     Bulldoze(Target),
     /// A room tool drag.
@@ -202,6 +215,7 @@ pub struct Preview {
     pub result: Option<Result<BuildPlan, BuildRejection>>,
     /// For an object: the room it would stand in, and whether it counts.
     pub room: Option<ObjectRoom>,
+    pub staff_spot: Option<content::Pose>,
 }
 
 /// Which room an object being placed would land in.
@@ -265,14 +279,17 @@ fn tool_hotkeys(
         *press_dropped_gesture = *gesture != Gesture::Idle;
         *gesture = Gesture::Idle;
     }
-    if right_clicks.read().count() > 0 && !std::mem::take(&mut *press_dropped_gesture) {
-        back_out(&mut active, &mut gesture, &mut selection, &mut rooms);
+    if right_clicks.read().count() > 0 {
+        let dropped_drag = std::mem::take(&mut *press_dropped_gesture);
+        if !dropped_drag || active.tool == Tool::Bulldoze {
+            cancel_world_action(&mut active, &mut gesture, &mut rooms);
+        }
     }
     if captured.is_some_and(|c| c.0) {
         return;
     }
     for tool in Tool::ALL {
-        if keys.just_pressed(tool.hotkey()) && active.tool != tool {
+        if tool.hotkey().is_some_and(|key| keys.just_pressed(key)) && active.tool != tool {
             active.tool = tool;
             *gesture = Gesture::Idle;
         }
@@ -280,13 +297,27 @@ fn tool_hotkeys(
     if keys.just_pressed(KeyCode::Escape) {
         back_out(&mut active, &mut gesture, &mut selection, &mut rooms);
     }
-    if keys.just_pressed(KeyCode::KeyR) && active.tool == Tool::Object && active.object.is_some() {
+    if keys.just_pressed(KeyCode::KeyR) && (matches!(active.tool, Tool::Move(_)) || active.tool == Tool::Object && active.object.is_some()) {
         active.rotation = active.rotation.next();
     }
 }
 
-/// One step back, for Esc and a right click in the world: drop the gesture
-/// in progress, else close the selection, else put the tool away. The room
+/// Right click cancels work on the cursor without dismissing inspectors or
+/// the Objects palette. Esc separately unwinds the interface.
+fn cancel_world_action(active: &mut ActiveTool, gesture: &mut Gesture, rooms: &mut RoomTool) {
+    *gesture = Gesture::Idle;
+    match active.tool {
+        Tool::Object => active.object = None,
+        Tool::Select => {},
+        _ => {
+            active.tool = Tool::Select;
+            rooms.mode = RoomMode::Designate;
+        }
+    }
+}
+
+/// One step back for Esc: drop the gesture in progress, else close the
+/// selection, else put the tool away. The room
 /// tool comes back designating, not fitting doors.
 fn back_out(
     active: &mut ActiveTool,
@@ -296,6 +327,8 @@ fn back_out(
 ) {
     if *gesture != Gesture::Idle {
         *gesture = Gesture::Idle;
+    } else if matches!(active.tool, Tool::Move(_)) {
+        active.tool = Tool::Select;
     } else if selection.entity.is_some() {
         selection.entity = None;
     } else {
@@ -340,9 +373,16 @@ fn update_gesture(
         (_, _, Some(_)) if over_ui.0 => None,
         (_, _, Some(wall)) => picker.door_edge(&cursor).and_then(|edge| {
             if pressed && !buttons.pressed(MouseButton::Right) {
-                *gesture = Gesture::Door(edge);
+                *gesture = if !remove && picker.movable_door(edge, &data) {
+                    Gesture::MoveDoor(edge)
+                } else {
+                    Gesture::Door(edge)
+                };
             }
             let start = match *gesture {
+                Gesture::MoveDoor(from) => {
+                    return (from != edge).then_some(BuildCommand::MoveDoor { from, to: edge });
+                }
                 Gesture::Door(start) => start,
                 _ => edge,
             };
@@ -391,6 +431,16 @@ fn update_gesture(
                 _ => None,
             }
         }
+        (Tool::Move(entity), Some(point), _) if !over_ui.0 => {
+            picker.index.get(entity).and_then(|source| {
+                let size = data.object(&source.def)?.footprint().rotated(active.rotation);
+                Some(BuildCommand::MoveObject {
+                    source: source.clone(),
+                    origin: origin_centered_on(TilePos::from_world(point, level), size),
+                    rotation: active.rotation,
+                })
+            })
+        }
         (Tool::Object, Some(point), _) => active.object.as_ref().and_then(|id| {
             let tile = TilePos::from_world(point, level);
             let def = data.object(id)?;
@@ -410,11 +460,11 @@ fn update_gesture(
     };
 
     let completes = match active.tool {
-        _ if doorway.is_some() => released && matches!(*gesture, Gesture::Door(_)),
+        _ if doorway.is_some() => released && matches!(*gesture, Gesture::Door(_) | Gesture::MoveDoor(_)),
         Tool::Object => pressed && !buttons.pressed(MouseButton::Right),
         Tool::Bulldoze => released && matches!(*gesture, Gesture::Bulldoze(_)),
         Tool::Floor | Tool::Wall => released && *gesture != Gesture::Idle,
-        Tool::Select | Tool::Rooms => false,
+        Tool::Select | Tool::Rooms | Tool::Queue | Tool::Move(_) => false,
     };
     if completes {
         if let Some(command) = &command {
@@ -427,7 +477,43 @@ fn update_gesture(
     }
 }
 
+fn confirm_move(
+    buttons: Res<ButtonInput<MouseButton>>,
+    over_ui: Res<PointerOverUi>,
+    preview: Res<Preview>,
+    objects: Res<ObjectIndex>,
+    mut active: ResMut<ActiveTool>,
+    mut send: MessageWriter<BuildCommand>,
+) {
+    let Tool::Move(entity) = active.tool else {
+        return;
+    };
+    if objects.get(entity).is_none() {
+        active.tool = Tool::Select;
+        return;
+    }
+    if !over_ui.0
+        && buttons.just_pressed(MouseButton::Left)
+        && !buttons.pressed(MouseButton::Right)
+        && let Some(command @ BuildCommand::MoveObject { .. }) = &preview.command
+        && matches!(preview.result, Some(Ok(_)))
+    {
+        send.write(command.clone());
+        active.tool = Tool::Select;
+    }
+}
+
+/// The model and pose shown on the cursor for new and existing equipment.
+fn object_destination(command: &BuildCommand) -> Option<(&str, TilePos, Rotation)> {
+    match command {
+        BuildCommand::PlaceObject { def, origin, rotation } => Some((def, *origin, *rotation)),
+        BuildCommand::MoveObject { source, origin, rotation } => Some((&source.def, *origin, *rotation)),
+        _ => None,
+    }
+}
+
 fn validate_preview(
+    metas: Res<ModelMetas>,
     grid: Res<Grid>,
     site: Option<Res<Site>>,
     data: Res<GameData>,
@@ -441,6 +527,8 @@ fn validate_preview(
         return;
     };
     if !preview.is_changed()
+        && !metas.is_changed()
+        && !data.is_changed()
         && !grid.is_changed()
         && !objects.is_changed()
         && !plans.is_changed()
@@ -448,16 +536,17 @@ fn validate_preview(
     {
         return;
     }
-    let room = match &preview.command {
-        Some(BuildCommand::PlaceObject {
-            def,
-            origin,
-            rotation,
-        }) => data.object(def).and_then(|def| {
-            object_room(&map, footprint_rect(*origin, def.footprint().rotated(*rotation)))
-        }),
-        _ => None,
-    };
+    let placement = preview.command.as_ref().and_then(object_destination).and_then(|(id, origin, rotation)| {
+        let def = data.object(id)?;
+        Some((def, PlacedObject::new(def, origin, rotation, None)))
+    });
+    let room = placement.as_ref().and_then(|(_, object)| {
+        object_room(&map, footprint_rect(object.origin, object.size))
+    });
+    let staff_spot = placement.and_then(|(def, object)| metas.staff_pose(&object, def));
+    if preview.staff_spot != staff_spot {
+        preview.staff_spot = staff_spot;
+    }
     if preview.room != room {
         preview.room = room;
     }
@@ -467,6 +556,8 @@ fn validate_preview(
         data: &data,
         objects: &objects,
         plans: Some(&plans),
+        metas: &metas,
+        moving: None,
     };
     let result = preview
         .command
@@ -507,6 +598,7 @@ fn update_ghost(
     data: Res<GameData>,
     metas: Res<ModelMetas>,
     objects: Res<ObjectIndex>,
+    plans: Res<Blueprints>,
     walls: Res<view::WallDisplay>,
     parts: Res<ModelParts>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -520,13 +612,13 @@ fn update_ghost(
     let (entity, mut visibility) = ghost.into_inner();
     let mut mesh = MeshBuilder::default();
     if let (Some(command), Some(result)) = (&preview.command, &preview.result) {
-        let model_shown = match command {
-            BuildCommand::PlaceObject { def, .. } => data
-                .object(def)
-                .and_then(|def| parts.get(&def.model_path()))
-                .is_some_and(|parts| !parts.is_empty()),
-            _ => false,
-        };
+        let model_shown = object_destination(command)
+            .and_then(|(id, _, _)| data.object(id))
+            .and_then(|def| parts.get(&def.model_path()))
+            .is_some_and(|parts| !parts.is_empty());
+        if let Some(spot) = preview.staff_spot {
+            ghost::staff_footprints(&mut mesh, spot, result.is_err());
+        }
         build_ghost(
             &mut mesh,
             command,
@@ -534,6 +626,7 @@ fn update_ghost(
             &data,
             &metas,
             &objects,
+            &plans,
             model_shown,
             walls.height(),
         );
@@ -580,23 +673,15 @@ fn update_ghost_model(
     ghost: Single<(Entity, &mut GhostModel, &mut Transform, &mut Visibility)>,
 ) {
     let (entity, mut ghost, mut transform, mut visibility) = ghost.into_inner();
-    let wanted = match (&preview.command, &preview.result) {
-        (
-            Some(BuildCommand::PlaceObject {
-                def,
-                origin,
-                rotation,
-            }),
-            Some(result),
-        ) => data.object(def).and_then(|def| {
-            let path = def.model_path();
-            let model = parts.get_or_load(&asset_server, &path)?;
-            let size = def.footprint().rotated(*rotation);
-            let at = protocol::build::footprint_center(*origin, size) + Vec3::Y * 0.02;
-            Some((path, result.is_ok(), model, at, rotation.yaw()))
-        }),
-        _ => None,
-    };
+    let wanted = preview.command.as_ref().and_then(object_destination).and_then(|(id, origin, rotation)| {
+        let def = data.object(id)?;
+        let valid = preview.result.as_ref()?.is_ok();
+        let path = def.model_path();
+        let model = parts.get_or_load(&asset_server, &path)?;
+        let size = def.footprint().rotated(rotation);
+        let at = protocol::build::footprint_center(origin, size) + Vec3::Y * 0.02;
+        Some((path, valid, model, at, rotation.yaw()))
+    });
     let Some((path, valid, model, at, yaw)) = wanted else {
         visibility.set_if_neq(Visibility::Hidden);
         return;
@@ -645,6 +730,7 @@ fn build_ghost(
     data: &GameData,
     metas: &ModelMetas,
     objects: &ObjectIndex,
+    plans: &Blueprints,
     model_shown: bool,
     wall_height: f32,
 ) {
@@ -673,6 +759,10 @@ fn build_ghost(
                 tile_box(mesh, tile, color);
             }
         }
+        BuildCommand::MoveDoor { from, to } => {
+            ghost::wall_segment(mesh, *from, true, wall_height, REMOVE);
+            ghost::wall_segment(mesh, *to, true, wall_height, if result.is_ok() { VALID } else { INVALID });
+        }
         BuildCommand::PlaceWalls { run, .. } | BuildCommand::RemoveWalls { run } => {
             let removal = matches!(command, BuildCommand::RemoveWalls { .. });
             let doorway =
@@ -690,7 +780,7 @@ fn build_ghost(
             def,
             origin,
             rotation,
-        } => {
+        } | BuildCommand::MoveObject { source: PlacedObject { def, .. }, origin, rotation } => {
             let Some(def) = data.object(def) else { return };
             let size = def.footprint().rotated(*rotation);
             let rect = footprint_rect(*origin, size);
@@ -729,7 +819,7 @@ fn build_ghost(
             );
         }
         BuildCommand::RemoveObject { tile } => {
-            let Some(object) = objects.top_at(*tile).and_then(|entity| objects.get(entity)) else {
+            let Some(object) = picking::top_object(&objects, plans, *tile).and_then(|entity| plans.objects().get(entity).or_else(|| objects.get(entity))) else {
                 return;
             };
             let rect = footprint_rect(object.origin, object.size);

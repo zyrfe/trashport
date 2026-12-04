@@ -65,6 +65,9 @@ pub enum BuildCommand {
     },
     /// Remove the object covering `tile`, preferring standing objects over ground ones.
     RemoveObject { tile: TilePos },
+    /// Swap a built doorway with a wall or empty edge on this level.
+    MoveDoor { from: Edge, to: Edge },
+    MoveObject { source: PlacedObject, origin: TilePos, rotation: Rotation },
 }
 
 impl BuildCommand {
@@ -75,8 +78,9 @@ impl BuildCommand {
                 rect.level
             }
             BuildCommand::PlaceWalls { run, .. } | BuildCommand::RemoveWalls { run } => run.level(),
-            BuildCommand::PlaceObject { origin, .. } => origin.level,
+            BuildCommand::PlaceObject { origin, .. } | BuildCommand::MoveObject { origin, .. } => origin.level,
             BuildCommand::RemoveObject { tile } => tile.level,
+            BuildCommand::MoveDoor { from, .. } => from.level,
         }
     }
 }
@@ -119,15 +123,27 @@ pub enum BlueprintWork {
     },
     /// Take apart the object standing as `object` does.
     Demolish { object: PlacedObject },
+    /// Both edges change together when the technician finishes.
+    MoveDoor { from: Edge, to: Edge, door: WallId, replacement: WallId },
+    MoveObject { source: PlacedObject, object: PlacedObject },
 }
 
 impl BlueprintWork {
+    /// Equipment represented by a ghost at its planned destination.
+    pub fn planned_object(&self) -> Option<&PlacedObject> {
+        match self {
+            Self::Object { object, .. } | Self::MoveObject { object, .. } => Some(object),
+            _ => None,
+        }
+    }
+
     /// The level the work is on.
     pub fn level(&self) -> Level {
         match self {
             BlueprintWork::Floor { tile, .. } => tile.level,
             BlueprintWork::Wall { edge, .. } => edge.level,
-            BlueprintWork::Object { object, .. } | BlueprintWork::Demolish { object } => {
+            BlueprintWork::MoveDoor { from, .. } => from.level,
+            BlueprintWork::Object { object, .. } | BlueprintWork::MoveObject { object, .. } | BlueprintWork::Demolish { object } => {
                 object.origin.level
             }
         }
@@ -138,7 +154,7 @@ impl BlueprintWork {
         match self {
             BlueprintWork::Floor { floor, .. } => floor.is_none(),
             BlueprintWork::Wall { wall, .. } => wall.is_none(),
-            BlueprintWork::Object { .. } => false,
+            BlueprintWork::Object { .. } | BlueprintWork::MoveObject { .. } | BlueprintWork::MoveDoor { .. } => false,
             BlueprintWork::Demolish { .. } => true,
         }
     }
@@ -165,6 +181,17 @@ pub struct PlacedObject {
 }
 
 impl PlacedObject {
+    pub fn new(def: &crate::defs::ObjectDef, origin: TilePos, rotation: Rotation, owner: Option<PlayerId>) -> Self {
+        Self {
+            def: def.id.clone(),
+            origin,
+            rotation,
+            size: def.footprint().rotated(rotation),
+            layer: def.layer,
+            owner,
+        }
+    }
+
     /// Every tile under the object.
     pub fn tiles(&self) -> impl Iterator<Item = TilePos> + use<> {
         footprint_rect(self.origin, self.size).tiles()
@@ -613,4 +640,15 @@ mod tests {
         assert!((s.height_at(s.end()) - level_floor_y(2)).abs() < 1e-5);
         assert!((s.walk_length() - 6.0).abs() < 1e-5);
     }
+}
+
+/// Player-controlled ordering among pending construction jobs.
+#[derive(Component, Default, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BuildOrder(pub i64);
+
+/// Identify equipment by its complete placement so stale clicks are harmless.
+#[derive(Message, Clone, Debug, Serialize, Deserialize)]
+pub struct ReorderBuild {
+    pub object: PlacedObject,
+    pub first: bool,
 }

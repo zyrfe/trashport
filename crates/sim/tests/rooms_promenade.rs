@@ -248,7 +248,7 @@ fn a_promenade_of_bays_works_and_says_why_when_it_does_not() {
     assert_eq!(loo_entrances[0].outside_tiles().next(), Some(TilePos::new(38, 20, 0)));
     let stats = rooms.stats(loo).unwrap();
     assert_eq!(stats.count("toilet"), 2);
-    assert!(stats.capacity(RoomNeed::Toilet) >= 2, "a place per toilet at least");
+    assert_eq!(stats.capacity(RoomNeed::Toilet), 1, "a restroom serves one patron at a time");
     assert_eq!(rooms.objects_tagged(diner, "table").len(), 2);
     assert!(rooms.stats(shop_a).unwrap().quality.furnishing > 0, "the sign and shelves help");
 
@@ -279,14 +279,14 @@ fn a_promenade_of_bays_works_and_says_why_when_it_does_not() {
 
     assert_eq!(checklist(&app, shop_a), ["Missing a counter"]);
     assert_eq!(checklist(&app, shop_b), ["No clerk assigned"]);
-    assert_eq!(checklist(&app, diner), ["Missing a table"]);
+    assert_eq!(checklist(&app, diner), ["1 of 2 tables placed"]);
     assert_eq!(checklist(&app, snacks), ["Has no way in"]);
     let lounge_list = checklist(&app, lounge);
     assert_eq!(
         lounge_list,
         [
             "Too narrow: needs a 3 by 3 space, the widest is 2 by 2",
-            "Missing a seat",
+            "1 of 2 seats placed",
             "Missing a bit of decor",
         ]
     );

@@ -45,7 +45,7 @@ use crate::life::GroupChoice;
 use crate::needs::{self, Feeling, Visitor};
 use crate::visit::{self, Failure, Refusal};
 use crate::{
-    Brain, Commons, ShopSearch, Surroundings, Task, WalkGoal, Walker, find_seat, find_shop,
+    Brain, Commons, ShopSearch, Surroundings, Task, WalkGoal, Walker, find_seat,
     go_home, set_thought, start_walk, tuning, wander_spot,
 };
 
@@ -283,7 +283,7 @@ pub fn choose(
     match need {
         Need::Thirst | Need::Hunger | Need::Shopping => {
             let kind = loose_kind(need).unwrap_or(GoodKind::Food);
-            match find_shop(world, stocks, motion.pos, kind, &brain.tried) {
+            match crate::find_shop_with_lines(world, stocks, motion.pos, kind, &brain.tried, Some(commons.claims)) {
                 found @ ShopSearch::Found { .. } => {
                     let ShopSearch::Found {
                         object, ref route, ..
@@ -294,6 +294,9 @@ pub fn choose(
                     let score = route.path.len() as f32
                         + commons.claims.line_len(object) as f32 * tuning::LOOSE_LINE_METRES;
                     loose = Some((score, Loose::Shop(found)));
+                }
+                ShopSearch::LineFull => {
+                    why = worse(why, Failure::new(Thought::QueueTooLong, Feeling::LongWait));
                 }
                 ShopSearch::SoldOut => {
                     why = worse(why, Failure::new(Thought::OutOfStock, Feeling::SoldOut))

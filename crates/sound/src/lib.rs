@@ -1,4 +1,4 @@
-//! Client-only soundscape, derived from replicated state. No simulation changes.
+//! Client soundscape driven by replicated activity and live shop receipts.
 //! Bounded voices, camera-focus attenuation, real-time pitch, and soft loop fades.
 mod synth;
 
@@ -9,6 +9,7 @@ use protocol::{
     build::PlacedObject,
     clock::GameClock,
     coords::level_floor_y,
+    economy::ShopSale,
     peons::PeonMotion,
     ships::{Ship, ShipMood, ShipPhase},
     wear::OutOfOrder,
@@ -20,7 +21,10 @@ impl Plugin for SoundPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<SoundSettings>()
             .add_systems(Startup, setup)
-            .add_systems(Update, mix.after(camera::CameraSystems));
+            .add_systems(
+                Update,
+                (mix, trade_sounds).chain().after(camera::CameraSystems),
+            );
     }
 }
 
@@ -92,7 +96,9 @@ fn setup(
             HashMap::new()
         });
     commands.insert_resource(Bank {
-        clips: (0..10).map(|k| sources.add(synth::source(k))).collect(),
+        clips: (0..synth::CLIP_COUNT)
+            .map(|k| sources.add(synth::source(k)))
+            .collect(),
         machines,
     });
 }
@@ -109,7 +115,7 @@ fn attenuation(pos: Vec3, focus: Vec3, zoom: f32, ceiling: f32) -> f32 {
 
 fn mix(
     mut commands: Commands,
-    time: Res<Time>,
+    time: Res<Time<Real>>,
     settings: Res<SoundSettings>,
     bank: Res<Bank>,
     status: Option<Res<ConnectionStatus>>,
@@ -206,7 +212,7 @@ fn mix(
             if *remaining <= 0.0 || !running || effects == 0.0 {
                 commands.entity(entity).despawn();
             } else {
-                steps += 1;
+                steps += usize::from(matches!(voice.key.1, 7..=9));
                 // Include live volume changes even for short one-shots.
                 let gain = voice.gain * effects;
                 playback.volume = Volume::Linear(gain);
@@ -309,6 +315,88 @@ fn mix(
     }
 }
 
+/// Meter readings are baselined on first sight so joining a game is silent.
+#[derive(Default)]
+struct TradeSounds {
+    loaded: HashMap<Entity, u32>,
+    next_register: f64,
+    next_bell: f64,
+}
+
+fn trade_sounds(
+    mut commands: Commands,
+    mut sales: MessageReader<ShopSale>,
+    ships: Query<(Entity, &Ship)>,
+    mut state: Local<TradeSounds>,
+    time: Res<Time<Real>>,
+    settings: Res<SoundSettings>,
+    bank: Res<Bank>,
+    status: Option<Res<ConnectionStatus>>,
+    clock: Option<Res<GameClock>>,
+    camera: Query<&OrbitCamera>,
+    level: Res<ViewLevel>,
+) {
+    if status.as_deref() != Some(&ConnectionStatus::Connected) {
+        sales.clear();
+        *state = TradeSounds::default();
+        return;
+    }
+    let orbit = camera.iter().next().map(|camera| camera.current);
+    let hear = |pos| {
+        orbit.map_or(0.0, |pose| {
+            attenuation(pos, pose.focus, pose.distance, level_floor_y(level.current))
+        })
+    };
+    // Coalesce simultaneous sales or transfers to the nearest audible one.
+    // Consume both inputs while muted or paused so they never play back later.
+    let register_gain = sales
+        .read()
+        .map(|sale| hear(sale.at.center()))
+        .fold(0.0, f32::max);
+    let mut bell_gain = 0.0_f32;
+    state.loaded.retain(|entity, _| ships.contains(*entity));
+    for (entity, ship) in &ships {
+        let before = state.loaded.insert(entity, ship.fuel_loaded);
+        if ship.phase == ShipPhase::Docked && before.is_some_and(|litres| ship.fuel_loaded > litres)
+        {
+            bell_gain = bell_gain.max(hear(ship.berth));
+        }
+    }
+    let effects = settings.master.clamp(0.0, 1.0) * settings.effects.clamp(0.0, 1.0);
+    if settings.muted || effects == 0.0 || !clock.is_some_and(|c| c.speed.multiplier() > 0) {
+        return;
+    }
+
+    let now = time.elapsed_secs_f64();
+    let mut strike = |kind: usize, gain: f32, next: &mut f64, interval: f64| {
+        if now < *next || gain * effects <= 0.002 {
+            return;
+        }
+        *next = now + interval;
+        commands.spawn((
+            AudioPlayer::new(bank.clips[kind].clone()),
+            PlaybackSettings::DESPAWN.with_volume(Volume::Linear(gain * effects)),
+            Voice {
+                key: (Entity::PLACEHOLDER, kind),
+                gain,
+                remaining: Some(synth::duration(kind)),
+            },
+        ));
+    };
+    strike(
+        synth::CASH_REGISTER,
+        register_gain * 0.80,
+        &mut state.next_register,
+        0.35,
+    );
+    strike(
+        synth::PUMP_BELL,
+        bell_gain * 0.60,
+        &mut state.next_bell,
+        0.55,
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -333,12 +421,95 @@ mod tests {
             .insert_resource(ConnectionStatus::Connected)
             .insert_resource(GameClock::default())
             .insert_resource(Bank {
-                clips: vec![Handle::default(); 10],
+                clips: vec![Handle::default(); synth::CLIP_COUNT],
                 machines: HashMap::from([("cold_store".into(), 3)]),
             })
-            .add_systems(Update, mix);
+            .add_message::<ShopSale>()
+            .add_systems(Update, (mix, trade_sounds).chain());
         app.world_mut().spawn(OrbitCamera::default());
         app
+    }
+
+    fn voices_of(app: &mut App, kind: usize) -> Vec<Entity> {
+        app.world_mut()
+            .query::<(Entity, &Voice)>()
+            .iter(app.world())
+            .filter_map(|(entity, voice)| (voice.key.1 == kind).then_some(entity))
+            .collect()
+    }
+
+    #[test]
+    fn register_rings_for_live_audible_sales_and_coalesces_a_rush() {
+        use protocol::coords::TilePos;
+        let mut app = test_app();
+        let sale = ShopSale {
+            at: TilePos::new(0, 0, 0),
+        };
+        app.world_mut().write_message(ShopSale {
+            at: TilePos::new(0, 0, 1),
+        });
+        app.update();
+        assert!(voices_of(&mut app, synth::CASH_REGISTER).is_empty());
+        for _ in 0..10 {
+            app.world_mut().write_message(sale);
+        }
+        app.update();
+        assert_eq!(voices_of(&mut app, synth::CASH_REGISTER).len(), 1);
+        app.world_mut().resource_mut::<SoundSettings>().muted = true;
+        app.world_mut().write_message(sale);
+        app.update();
+        app.world_mut().resource_mut::<SoundSettings>().muted = false;
+        for _ in 0..20 {
+            app.update();
+        }
+        assert!(voices_of(&mut app, synth::CASH_REGISTER).is_empty());
+    }
+
+    #[test]
+    fn pump_bell_follows_fresh_litres_at_a_bounded_real_time_cadence() {
+        let mut app = test_app();
+        let entity = app
+            .world_mut()
+            .spawn(Ship {
+                def: "shuttle".into(),
+                callsign: "TEST".into(),
+                phase: ShipPhase::Docked,
+                phase_started: 0,
+                phase_ends: 1000,
+                pad: Entity::PLACEHOLDER,
+                berth: Vec3::ZERO,
+                yaw: 0.0,
+                fuel_wanted: 500,
+                fuel_loaded: 20,
+                crew_total: 0,
+                crew_ashore: 0,
+                passengers_total: 0,
+                passengers_ashore: 0,
+                mood: ShipMood::Fuelling,
+                recalled: false,
+                fee_paid: protocol::economy::Money::ZERO,
+            })
+            .id();
+        app.update();
+        assert!(
+            voices_of(&mut app, synth::PUMP_BELL).is_empty(),
+            "no bell on joining"
+        );
+        let mut strikes = std::collections::HashSet::new();
+        for _ in 0..40 {
+            app.world_mut().get_mut::<Ship>(entity).unwrap().fuel_loaded += 4;
+            app.update();
+            strikes.extend(voices_of(&mut app, synth::PUMP_BELL));
+        }
+        assert_eq!(strikes.len(), 4, "four meter strikes across two seconds");
+        for _ in 0..20 {
+            app.update();
+        }
+        assert!(
+            voices_of(&mut app, synth::PUMP_BELL).is_empty(),
+            "a stalled pump is silent"
+        );
+        assert!(voices_of(&mut app, synth::CASH_REGISTER).is_empty());
     }
 
     #[test]

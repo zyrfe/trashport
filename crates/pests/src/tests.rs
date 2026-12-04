@@ -144,6 +144,7 @@ fn cabinet(app: &mut App, x: i32, z: i32, units: u32) -> Entity {
             incoming: 0,
             due: None,
             cannot_afford: false,
+            next_good: None,
         })
         .collect();
     app.world_mut().entity_mut(entity).insert(Stock { slots });

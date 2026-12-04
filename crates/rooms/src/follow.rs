@@ -272,7 +272,7 @@ pub(crate) fn object_placed(
 }
 
 pub(crate) fn object_removed(
-    remove: On<Remove<PlacedObject>>,
+    remove: On<Discard<PlacedObject>>,
     role: Option<Res<Role>>,
     objects: Query<&PlacedObject>,
     map: Res<RoomMap>,

@@ -238,6 +238,8 @@ pub struct StaffNeed {
     /// The rooms crate checks it names a role that works in rooms when the
     /// data loads.
     pub role: String,
+    /// The fewest it needs. It needs one for each object in it that is
+    /// `operated` too, if that is more: see [`RoomStats::staff_needed`].
     #[serde(default = "one_u8")]
     pub count: u8,
 }
@@ -492,7 +494,9 @@ impl RoomProblem {
                 ..
             } => {
                 let missing = need.saturating_sub(*have);
-                if missing == 1 {
+                if *have > 0 {
+                    format!("{have} of {need} {plural} placed")
+                } else if missing == 1 {
                     format!("Missing {} {label}", article(label))
                 } else {
                     format!("Missing {} {plural}", number_word(missing as u32))
@@ -721,6 +725,11 @@ pub struct RoomStats {
     pub capacity: Vec<NeedCapacity>,
     /// Staff assigned, as last reported with [`SetRoomStaff`].
     pub staff: u8,
+    /// Staff of its type's role it needs to work: the type's `count`, or one
+    /// for each `operated` object in it if that is more. 0 for a type that
+    /// needs no staff.
+    #[serde(default)]
+    pub staff_needed: u8,
     /// Objects inside that are out of order.
     pub out_of_order: u16,
     pub quality: RoomQuality,
@@ -812,6 +821,12 @@ pub struct SetRoomStaff {
     pub room: RoomId,
     pub staff: u8,
 }
+
+/// Server only: on an `operated` object while a staff member is working it,
+/// such as a researcher at a Tinkering Bench. The staff crate adds and
+/// removes it each tick; the crates that care what the object does read it.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Operated;
 
 /// Where outside quality points come from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -1034,7 +1049,7 @@ mod tests {
             need,
         };
         assert_eq!(missing(0, 2).message(), "Missing two tables");
-        assert_eq!(missing(1, 2).message(), "Missing a table");
+        assert_eq!(missing(1, 2).message(), "1 of 2 tables placed");
         let counter = RoomProblem::MissingObjects {
             tag: "counter".into(),
             label: "counter".into(),
@@ -1099,3 +1114,7 @@ mod tests {
         assert!((rect_distance(rect, TilePos::new(11, 11, 1)) - LEVEL_HEIGHT).abs() < 1e-6);
     }
 }
+
+/// A patron has the restroom until they finish washing and exit.
+#[derive(Component, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RestroomOccupied;

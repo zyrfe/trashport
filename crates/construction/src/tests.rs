@@ -99,6 +99,83 @@ fn finish_all(app: &mut App) {
 }
 
 #[test]
+fn planning_a_door_replaces_the_wall_job_on_just_that_edge() {
+    use protocol::coords::WallRun;
+    let mut app = app();
+    let edge = tile(8, 9).north_edge();
+    let neighbor = tile(9, 9).north_edge();
+    let panel = WallId(1);
+    send(&mut app, BuildCommand::PlaceWalls {
+        run: WallRun::between(edge.start(), neighbor.end()), wall: panel,
+    });
+    ticks(&mut app, tuning::READY_CHECK_TICKS);
+    let (_, old) = app.world().resource::<Blueprints>().wall(edge).unwrap();
+    let old_job = app.world().get::<BlueprintJob>(old).unwrap().0;
+    send(&mut app, BuildCommand::PlaceWalls {
+        run: WallRun::between(edge.start(), edge.end()), wall: WallId::DOORWAY,
+    });
+    let plans = app.world().resource::<Blueprints>();
+    assert_eq!(plans.len(), 2);
+    assert_eq!(plans.wall(edge).unwrap().0, WallId::DOORWAY);
+    assert_eq!(plans.wall(neighbor).unwrap().0, panel);
+    assert_eq!(app.world().resource::<Grid>().wall(edge), WallId::NONE);
+    assert_eq!(app.world().resource::<JobBoard>().state(old_job), Some(JobState::Cancelled));
+    ticks(&mut app, tuning::READY_CHECK_TICKS);
+    finish_all(&mut app);
+    ticks(&mut app, 2);
+    let grid = app.world().resource::<Grid>();
+    assert_eq!(grid.wall(edge), WallId::DOORWAY);
+    assert_eq!(grid.wall(neighbor), panel);
+}
+
+#[test]
+fn technician_moves_a_door_and_its_wall_in_one_job() {
+    let mut app = app();
+    let from = tile(8, 9).north_edge();
+    let to = tile(11, 12).west_edge();
+    let door = WallId::DOORWAY;
+    let panel = WallId(2);
+    {
+        let mut grid = app.world_mut().resource_mut::<Grid>();
+        grid.set_wall(from, door);
+        grid.set_wall(to, panel);
+    }
+    send(&mut app, BuildCommand::MoveDoor { from, to });
+    let planned = app.world().resource::<Blueprints>();
+    assert_eq!(planned.len(), 1);
+    assert_eq!(planned.wall(from).unwrap().0, panel);
+    assert_eq!(planned.wall(to).unwrap().0, door);
+    assert_eq!(app.world().resource::<Grid>().wall(from), door);
+    send(&mut app, BuildCommand::MoveDoor { from, to: tile(20, 20).west_edge() });
+    assert_eq!(blueprints(&mut app).len(), 1);
+    ticks(&mut app, tuning::READY_CHECK_TICKS);
+    finish_all(&mut app);
+    ticks(&mut app, 2);
+    let grid = app.world().resource::<Grid>();
+    assert_eq!(grid.wall(from), panel);
+    assert_eq!(grid.wall(to), door);
+    assert!(app.world().resource::<Blueprints>().is_empty());
+}
+
+#[test]
+fn cancelling_a_door_move_from_its_old_edge_keeps_the_hatch() {
+    let mut app = app();
+    let from = tile(8, 9).north_edge();
+    let to = tile(11, 12).west_edge();
+    app.world_mut().resource_mut::<Grid>().set_wall(from, WallId::DOORWAY);
+    send(&mut app, BuildCommand::MoveDoor { from, to });
+    ticks(&mut app, tuning::READY_CHECK_TICKS);
+    let job = blueprints(&mut app)[0].2.unwrap().0;
+    send(&mut app, BuildCommand::RemoveWalls {
+        run: protocol::coords::WallRun { start: from.start(), axis: from.axis, len: 1 },
+    });
+    assert!(blueprints(&mut app).is_empty());
+    assert_eq!(app.world().resource::<JobBoard>().state(job), Some(JobState::Cancelled));
+    assert_eq!(app.world().resource::<Grid>().wall(from), WallId::DOORWAY);
+    assert_eq!(app.world().resource::<Grid>().wall(to), WallId::NONE);
+}
+
+#[test]
 fn a_placed_object_waits_for_its_technician() {
     let mut app = app();
     send(&mut app, place("cabinet", 4, 4));
@@ -230,4 +307,73 @@ fn instant_construction_builds_at_once() {
     send(&mut app, place("cabinet", 4, 4));
     assert_eq!(objects(&app), 1);
     assert!(blueprints(&mut app).is_empty());
+}
+
+#[test]
+fn equipment_queue_edits_are_ordered_and_stale_requests_are_ignored() {
+    use protocol::build::{BuildOrder, ReorderBuild};
+    let mut app = app();
+    send(&mut app, place("cabinet", 10, 10));
+    let (entity, blueprint, _) = blueprints(&mut app).remove(0);
+    let BlueprintWork::Object { object, .. } = blueprint.work else { panic!() };
+    for first in [true, false, true] {
+        app.world_mut().write_message(FromClient {
+            client_id: ClientId::Server,
+            message: ReorderBuild { object: object.clone(), first },
+        });
+        app.update();
+        let rank = app.world().get::<BuildOrder>(entity).unwrap().0;
+        assert_eq!(rank > 0, first);
+        assert_eq!(rank < 0, !first);
+    }
+    // Persist the queue edit alongside the blueprint, then restore it.
+    use ::save::Section;
+    let section = save::ConstructionSection::capture(app.world_mut(), &mut ::save::SaveEntities::default());
+    let encoded = ron::to_string(&section).unwrap();
+    let decoded: save::ConstructionSection = ron::from_str(&encoded).unwrap();
+    app.world_mut().entity_mut(entity).remove::<BuildOrder>();
+    decoded.restore(app.world_mut()).unwrap();
+    assert!(app.world().get::<BuildOrder>(entity).unwrap().0 > 0);
+    app.world_mut().entity_mut(entity).despawn();
+    app.world_mut().write_message(FromClient {
+        client_id: ClientId::Server,
+        message: ReorderBuild { object, first: true },
+    });
+    app.update();
+    assert!(blueprints(&mut app).is_empty());
+}
+
+#[test]
+fn cancelling_an_equipment_move_releases_the_destination_and_keeps_the_original() {
+    let mut app = app();
+    app.insert_resource(Construction::Instant);
+    send(&mut app, place("counter", 4, 4));
+    let entity = app
+        .world()
+        .resource::<ObjectIndex>()
+        .top_at(tile(4, 4))
+        .unwrap();
+    let source = app.world().get::<PlacedObject>(entity).unwrap().clone();
+    let destination = tile(8, 8);
+    let movement = BuildCommand::MoveObject {
+        source: source.clone(),
+        origin: destination,
+        rotation: Rotation::quarter_turns(1),
+    };
+    send(&mut app, movement.clone());
+    send(&mut app, movement);
+    assert_eq!(app.world().resource::<Blueprints>().len(), 1);
+    send(&mut app, place("cabinet", 8, 9));
+    assert_eq!(objects(&app), 1);
+    ticks(&mut app, tuning::READY_CHECK_TICKS);
+    let job = blueprints(&mut app)[0].2.unwrap().0;
+    send(&mut app, BuildCommand::RemoveObject { tile: destination });
+    assert!(app.world().resource::<Blueprints>().is_empty());
+    assert_eq!(
+        app.world().resource::<JobBoard>().state(job),
+        Some(JobState::Cancelled)
+    );
+    assert_eq!(app.world().get::<PlacedObject>(entity), Some(&source));
+    send(&mut app, place("cabinet", 8, 9));
+    assert_eq!(objects(&app), 2);
 }

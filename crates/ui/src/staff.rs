@@ -73,6 +73,7 @@ pub fn role_icon(role: StaffRole) -> &'static str {
         StaffRole::Technician => "\u{1F527}", // wrench
         StaffRole::Clerk => "\u{1F6CE}",      // bellhop bell
         StaffRole::Cook => "\u{1F373}",       // frying pan
+        StaffRole::Researcher => "\u{1F52C}", // microscope
     }
 }
 
@@ -232,7 +233,7 @@ pub(crate) fn staff_panel() -> impl Bundle {
         StaffPanel,
         Node {
             position_type: PositionType::Absolute,
-            left: px(12),
+            right: px(12),
             top: px(152),
             width: px(560),
             max_height: percent(66),
@@ -270,6 +271,11 @@ pub(crate) fn staff_panel() -> impl Bundle {
                 row(8.0),
                 Pickable::IGNORE,
                 children![hire_card(StaffRole::Clerk), hire_card(StaffRole::Cook)],
+            ),
+            (
+                row(8.0),
+                Pickable::IGNORE,
+                children![hire_card(StaffRole::Researcher)],
             ),
             divider(),
             (

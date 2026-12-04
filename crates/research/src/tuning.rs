@@ -38,8 +38,8 @@ pub fn cost_per_day(funding: Funding) -> Money {
 /// it makes: 1, 0.6, 0.36... so two benches make 1.6 times one, three 1.96.
 pub const BENCH_FALLOFF: f32 = 0.6;
 
-/// How much faster a bench works with a researcher at it. Unused until
-/// researchers exist as a staff role; see `bench_speed`.
+/// How much faster a bench works with a researcher at it; see
+/// `bench_speed`.
 pub const STAFFED_BENCH_FACTOR: f32 = 1.5;
 
 /// Funding is paid in arrears, once a game hour.

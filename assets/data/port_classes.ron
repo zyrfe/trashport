@@ -93,7 +93,7 @@
                     "prep_counter",
                     "dishwasher",
                 ],
-                unlock_rooms: ["shop", "workshop", "kitchen"],
+                unlock_rooms: ["shop", "kitchen"],
             ),
         ),
         (

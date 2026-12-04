@@ -50,6 +50,35 @@ impl NavGrid {
         clear
     }
 
+    /// Clearance for a detour between exact floor positions, including the
+    /// posts in an open doorway. Both endpoints are on the given level.
+    pub fn clear_floor_segment(
+        &self,
+        from: bevy::math::Vec3,
+        to: bevy::math::Vec3,
+        level: u8,
+    ) -> bool {
+        let start = TilePos::from_world(from, level);
+        let end = TilePos::from_world(to, level);
+        if !self.is_walkable(start) || !self.is_walkable(end) {
+            return false;
+        }
+        let segment = Segment {
+            ax: from.x.into(),
+            az: from.z.into(),
+            bx: to.x.into(),
+            bz: to.z.into(),
+        };
+        // Samples at most one tile apart cover the segment with overlapping
+        // 3x3 neighborhoods. Each obstacle is tested against the exact segment.
+        let delta = to - from;
+        let steps = delta.x.abs().max(delta.z.abs()).ceil().max(1.0) as usize;
+        (0..=steps).all(|i| {
+            let tile = TilePos::from_world(from.lerp(to, i as f32 / steps as f32), level);
+            self.clear_around(&segment, tile.x, tile.z, level)
+        })
+    }
+
     fn clear_around(&self, seg: &Segment, x: i32, z: i32, level: u8) -> bool {
         let r = WAYPOINT_CLEARANCE as f64;
         let t = WALL_THICKNESS as f64 / 2.0;

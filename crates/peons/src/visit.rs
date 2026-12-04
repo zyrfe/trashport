@@ -41,7 +41,7 @@
 
 use bevy::prelude::*;
 use content::Pose;
-use economy::{Choice, SaleAt, Till, choose_purchase, has_kind_in_stock, sells_kind};
+use economy::{Choice, SaleAt, Till, choose_for_species, has_kind_in_stock, sells_kind};
 use protocol::coords::TilePos;
 use protocol::economy::{GoodKind, Stock};
 use protocol::peons::{Activity, Need, ObjectUsed, PeonMotion, PeonStatus, Thought};
@@ -51,8 +51,8 @@ use rooms::RoomRecord;
 use crate::life::RoomLife;
 use crate::needs::Feeling;
 use crate::{
-    Brain, Claims, Commons, Step, Surroundings, Task, Walker, queue, set_thought, shuffle_towards,
-    start_straight_walk, start_walk, tuning, walk,
+    Brain, Claims, Commons, Step, Surroundings, Task, Walker, queue, set_thought,
+    start_walk, tuning, walk,
 };
 
 /// What a seat is taken for.
@@ -177,6 +177,7 @@ pub enum Stage {
         kind: UseKind,
         since: u64,
     },
+    LeaveRestroom,
 }
 
 impl Stage {
@@ -463,17 +464,7 @@ pub fn offers_to(
             if !in_stock {
                 return Err(Refusal::SoldOut);
             }
-            let shortest = record
-                .objects_tagged(tuning::TAG_COUNTER)
-                .iter()
-                .map(|&counter| {
-                    commons
-                        .life
-                        .line_and_heading(counter, commons.claims.line_len(counter))
-                })
-                .min()
-                .unwrap_or(0);
-            if shortest >= tuning::MAX_LINE {
+            if choose_counter(world, commons, record).is_none() {
                 return Err(Refusal::LineFull);
             }
             let duty = commons.life.duty(record.id());
@@ -494,7 +485,11 @@ pub fn offers_to(
         }
         Need::Toilet => {
             any_working(tuning::TAG_TOILET)?;
-            if commons.claims.line_len(record.entity()) >= tuning::MAX_LINE {
+            let waiting = commons.claims.line_len(record.entity());
+            let limit = restroom_head(record)
+                .and_then(|(head, _)| queue::painted_path(world, head))
+                .map_or(tuning::MAX_LINE, <[_]>::len);
+            if waiting >= limit {
                 return Err(Refusal::LineFull);
             }
             Ok(())
@@ -538,26 +533,36 @@ pub fn room_reachable(world: &Surroundings, record: &RoomRecord, start: TilePos)
         .any(|tile| world.nav.reachable(start, tile))
 }
 
-/// Place `place` of the line for a room's toilets: from the middle of its
-/// first entrance, just inside, back out of the room.
-pub fn room_line_slot(world: &Surroundings, record: &RoomRecord, place: usize) -> Option<Pose> {
+fn restroom_head(record: &RoomRecord) -> Option<(TilePos, IVec2)> {
     let entrance = record.entrances().first()?;
-    let inside: Vec<TilePos> = entrance.inside_tiles().collect();
-    let first = *inside.get(inside.len() / 2)?;
-    let step = entrance.side.step();
-    let out = Vec3::new(step.x as f32, 0.0, step.y as f32);
-    let facing = content::yaw_towards(-out);
-    let mut pos = first.center();
-    let mut last = Pose::new(pos, facing);
-    for _ in 0..place.min(tuning::QUEUE_SLOTS) {
-        pos += out * tuning::QUEUE_SPACING;
-        let tile = TilePos::from_world(pos, first.level);
-        if !world.nav.is_walkable(tile) {
-            break;
-        }
-        last = Pose::new(pos, facing);
+    let head = entrance.outside_tiles().nth(usize::from(entrance.width()) / 2)?;
+    Some((head, entrance.side.step()))
+}
+
+/// Place `place` of the line for a room's toilets: from the middle of its
+/// first entrance, starting on the outside tile.
+pub fn room_line_slot(world: &Surroundings, record: &RoomRecord, place: usize) -> Option<Pose> {
+    let (mut tile, outward) = restroom_head(record)?;
+    if !world.nav.is_walkable(tile) { return None; }
+    let head = Pose::new(tile.center(), content::yaw_towards(Vec3::new(-outward.x as f32, 0.0, -outward.y as f32)));
+    if let Some(slots) = queue::painted_slots(world, tile, head) {
+        return slots.get(place).copied();
     }
-    Some(last)
+    let sideways = IVec2::new(-outward.y, outward.x);
+    let mut used = vec![tile];
+    let mut facing = outward;
+    for _ in 0..place {
+        // Bend along the wall when the straight line runs out of apron.
+        let (direction, next) = [outward, sideways, -sideways, -outward].into_iter()
+            .map(|dir| (dir, tile.offset(dir.x, dir.y)))
+            .find(|(_, next)| !used.contains(next)
+                && !record.contains(*next)
+                && world.nav.can_step(tile, *next))?;
+        used.push(next);
+        tile = next;
+        facing = direction;
+    }
+    Some(Pose::new(tile.center(), content::yaw_towards(Vec3::new(-facing.x as f32, 0.0, -facing.y as f32))))
 }
 
 /// The counter a customer should head for: one with somebody serving if
@@ -571,7 +576,14 @@ pub fn choose_counter(
         .objects_tagged(tuning::TAG_COUNTER)
         .iter()
         .copied()
-        .filter(|&counter| !world.is_broken(counter))
+        .filter(|&counter| {
+            if world.is_broken(counter) { return false; }
+            let count = commons.life.line_and_heading(counter, commons.claims.line_len(counter));
+            world.index.get(counter).is_some_and(|object| {
+                let head = TilePos::from_world(world.use_spot(object).pos, object.origin.level);
+                count < queue::painted_path(world, head).map_or(tuning::MAX_LINE, <[_]>::len)
+            })
+        })
         .min_by_key(|&counter| {
             (
                 !commons.life.counters.contains_key(&counter),
@@ -631,7 +643,9 @@ pub fn begin(
     match need {
         Need::Toilet => {
             let toilets = record.objects_tagged(tuning::TAG_TOILET).to_vec();
-            if let Some((object, pose)) = free_object(
+            if !commons.life.occupied_restrooms.contains(&room)
+                && commons.claims.line_len(record.entity()) == 0
+                && let Some((object, pose)) = free_object(
                 world,
                 commons.claims,
                 &toilets,
@@ -642,6 +656,7 @@ pub fn begin(
                     return Err(NO_ROUTE);
                 }
                 commons.claims.uses.insert(object, entity);
+                commons.life.occupied_restrooms.insert(room);
                 return Ok(task(Stage::ToUse {
                     object,
                     kind: UseKind::Toilet,
@@ -728,7 +743,7 @@ fn to_counter(
     commons: &mut Commons,
 ) -> Result<Task, Failure> {
     let Some(counter) = choose_counter(world, commons, record) else {
-        return Err(Failure::new(Thought::Broken, Feeling::Broken));
+        return Err(Failure::new(Thought::QueueTooLong, Feeling::LongWait));
     };
     let Some(placed) = world.index.get(counter) else {
         return Err(Failure::new(Thought::Broken, Feeling::Broken));
@@ -796,6 +811,7 @@ pub struct Bought {
 /// shelf and cabinet in a room sells, not only the first.
 pub fn buy_in_room(
     buyer: Entity,
+    species: &str,
     record: &RoomRecord,
     need: Need,
     at: TilePos,
@@ -820,12 +836,13 @@ pub fn buy_in_room(
             if !sells_kind(stock, world.data, kind) {
                 continue;
             }
-            match choose_purchase(
+            match choose_for_species(
                 stock,
                 &till.data,
                 kind,
                 brain.effective_tolerance(),
                 rng.f64(),
+                species,
             ) {
                 Choice::Buy(slot) => offers.push((object, slot)),
                 Choice::TooExpensive(slot) => {
@@ -992,6 +1009,7 @@ fn draw(rng: &mut fastrand::Rng, (low, high): (u64, u64)) -> u64 {
 /// One tick of a visit. `speed` is the walking speed this tick.
 pub fn step(
     entity: Entity,
+    species: &str,
     room: RoomId,
     need: Need,
     stage: Stage,
@@ -1126,6 +1144,12 @@ pub fn step(
         }
         Stage::ToCounter { counter } => {
             let joined = commons.claims.place(counter, entity).is_some();
+            if !joined && commons.lines.slot(world, counter, commons.claims.line_len(counter)).is_none() {
+                walker.stop();
+                motion.moving = false;
+                give_up(brain, status, need, tried, Failure::new(Thought::QueueTooLong, Feeling::LongWait), now, room_kind, commons.life);
+                return;
+            }
             if !joined
                 && queue::should_join(
                     world,
@@ -1184,6 +1208,8 @@ pub fn step(
             }
         }
         Stage::Line { counter, since } => {
+            let slot = commons.claims.place(counter, entity)
+                .and_then(|place| commons.lines.slot(world, counter, place));
             if commons.claims.is_first(counter, entity) {
                 motion.moving = false;
                 let socket = world
@@ -1204,13 +1230,13 @@ pub fn step(
                             done: None,
                         },
                     );
-                } else {
-                    if !start_walk(walker, motion.pos, socket, false, world) {
-                        start_straight_walk(walker, motion.pos, socket, world);
-                    }
+                } else if start_walk(walker, motion.pos, socket, false, world) {
                     set(brain, Stage::ToCounter { counter });
+                } else {
+                    commons.claims.leave(counter, entity);
+                    give_up(brain, status, need, tried, NO_ROUTE, now, room_kind, commons.life);
                 }
-            } else if now.saturating_sub(since) > brain.patience() {
+            } else if now.saturating_sub(since) > brain.patience() || slot.is_none() {
                 motion.moving = false;
                 commons.claims.leave(counter, entity);
                 give_up(
@@ -1223,12 +1249,8 @@ pub fn step(
                     room_kind,
                     commons.life,
                 );
-            } else if let Some(place) = commons.claims.place(counter, entity)
-                && let Some(slot) = commons.lines.slot(world, counter, place)
-            {
-                shuffle_towards(motion, slot, speed);
-            } else {
-                motion.moving = false;
+            } else if let Some(slot) = slot {
+                queue::move_to_slot(walker, motion, slot, speed, world);
             }
         }
         Stage::Counter {
@@ -1319,6 +1341,7 @@ pub fn step(
             let at = world.tile_at(motion.pos);
             let bought = match buy_in_room(
                 entity,
+                species,
                 record,
                 need,
                 at,
@@ -1680,6 +1703,12 @@ pub fn step(
                 }
                 UseKind::Sink => {
                     commons.life.stats.sink_uses += 1;
+                    if let Some(exit) = record.and_then(|r| room_line_slot(world, r, 0))
+                        && start_walk(walker, motion.pos, exit, false, world)
+                    {
+                        set(brain, Stage::LeaveRestroom);
+                        return;
+                    }
                     done(
                         brain,
                         status,
@@ -1706,13 +1735,19 @@ pub fn step(
                 }
             }
         }
+        Stage::LeaveRestroom => {
+            if walk(walker, motion, speed, world) != Step::Walking {
+                done(brain, status, need, record, Some(Thought::Satisfied), commons, now);
+            }
+        }
         Stage::Wait { line, kind, since } => {
             let patience = match kind {
                 UseKind::Toilet => tuning::TOILET_PATIENCE_TICKS,
                 _ => tuning::SINK_PATIENCE_TICKS,
             };
             let front = line.is_none_or(|line| commons.claims.is_first(line, entity));
-            if front && let Some(record) = record {
+            if front && (kind != UseKind::Toilet || !commons.life.occupied_restrooms.contains(&room))
+                && let Some(record) = record {
                 let objects = record.objects_tagged(kind.tag()).to_vec();
                 if let Some((object, pose)) =
                     free_object(world, commons.claims, &objects, motion.pos, kind.tag())
@@ -1720,6 +1755,7 @@ pub fn step(
                 {
                     if let Some(line) = line {
                         commons.claims.leave(line, entity);
+                        commons.life.occupied_restrooms.insert(room);
                     }
                     commons.claims.uses.insert(object, entity);
                     set(brain, Stage::ToUse { object, kind });
@@ -1773,14 +1809,15 @@ pub fn step(
                     .and_then(|place| room_line_slot(world, record, place)),
                 _ => None,
             };
-            if walker.goal.is_some() {
-                if walk(walker, motion, speed, world) == Step::NoRoute
-                    && let Some(slot) = slot
-                {
-                    start_straight_walk(walker, motion.pos, slot, world);
-                }
-            } else if let Some(slot) = slot {
-                shuffle_towards(motion, slot, speed);
+            if let Some(slot) = slot {
+                queue::move_to_slot(walker, motion, slot, speed, world);
+            } else if let Some(line) = line {
+                walker.stop();
+                motion.moving = false;
+                commons.claims.leave(line, entity);
+                give_up(brain, status, need, tried, NO_ROUTE, now, room_kind, commons.life);
+            } else if walker.goal.is_some() {
+                walk(walker, motion, speed, world);
             } else {
                 motion.moving = false;
             }

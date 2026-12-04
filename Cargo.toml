@@ -64,6 +64,7 @@ peons = { path = "crates/peons" }
 ships = { path = "crates/ships" }
 economy = { path = "crates/economy" }
 # Client area crates.
+windowprefs = { path = "crates/windowprefs" }
 sound = { path = "crates/sound" }
 camera = { path = "crates/camera" }
 view = { path = "crates/view" }

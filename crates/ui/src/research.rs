@@ -191,8 +191,7 @@ pub(crate) fn research_panel() -> impl Bundle {
         ResearchPanel,
         Node {
             position_type: PositionType::Absolute,
-            left: percent(50),
-            margin: UiRect::left(px(-WIDTH * 0.5)),
+            right: px(12),
             top: px(152),
             width: px(WIDTH),
             max_height: percent(78),

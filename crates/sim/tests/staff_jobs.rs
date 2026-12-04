@@ -96,6 +96,95 @@ impl Seen {
 }
 
 #[test]
+fn a_boxed_in_technician_builds_the_exit_before_other_work_and_steps_out() {
+    use sim::build::Construction;
+    use sim::grid::Grid;
+    use sim::jobs::Worker;
+    use sim::nav::NavGrid;
+    use sim::protocol::build::WallId;
+    use sim::protocol::coords::WallRun;
+
+    let mut app = server();
+    let inside = TilePos::new(30, 30, 0);
+    command(
+        &mut app,
+        StaffCommand::HireAt {
+            role: StaffRole::Technician,
+            tile: inside,
+        },
+    );
+    let technician = app
+        .world_mut()
+        .query::<(Entity, &Worker)>()
+        .single(app.world())
+        .unwrap()
+        .0;
+    let door = inside.north_edge();
+    let outside = inside.offset(0, -1);
+    let last_wall = inside.south_edge();
+    for edge in inside.edges().into_iter().filter(|edge| *edge != last_wall) {
+        app.world_mut().resource_mut::<Grid>().set_wall(edge, WallId(1));
+    }
+    let section = |edge: sim::protocol::coords::Edge, wall| BuildCommand::PlaceWalls {
+        run: WallRun { start: edge.start(), axis: edge.axis, len: 1 },
+        wall,
+    };
+    app.insert_resource(Construction::Staffed);
+    command(&mut app, section(last_wall, WallId(1)));
+    for _ in 0..200 {
+        tick(&mut app);
+        if !app.world().resource::<NavGrid>().reaches_outdoors(inside) {
+            break;
+        }
+    }
+    assert_eq!(app.world().resource::<Grid>().wall(last_wall), WallId(1));
+    assert!(!app.world().resource::<NavGrid>().reachable(inside, outside));
+
+    command(&mut app, section(door, WallId::DOORWAY));
+    for _ in 0..sim::construction::tuning::READY_CHECK_TICKS {
+        if app
+            .world()
+            .resource::<JobBoard>()
+            .open_job(JobKind::Build, outside)
+            .is_some()
+        {
+            break;
+        }
+        tick(&mut app);
+    }
+    assert!(
+        app.world()
+            .resource::<JobBoard>()
+            .open_job(JobKind::Build, outside)
+            .is_some()
+    );
+    let other = post(
+        &mut app,
+        JobSpec {
+            kind: JobKind::Repair,
+            tile: inside,
+            object: None,
+            work: 300,
+            priority: 255,
+        },
+    );
+    for _ in 0..500 {
+        tick(&mut app);
+        assert_eq!(
+            state(&app, other),
+            Some(JobState::Open),
+            "the exit takes precedence"
+        );
+        if app.world().get::<Worker>(technician).unwrap().tile == outside {
+            assert_eq!(app.world().resource::<Grid>().wall(door), WallId::DOORWAY);
+            assert!(app.world().resource::<NavGrid>().can_step(inside, outside));
+            return;
+        }
+    }
+    panic!("the technician never left through the queued door");
+}
+
+#[test]
 fn a_janitor_cleans_and_empties_bins_and_a_technician_does_not() {
     let mut app = server();
     build_truck_stop(&mut app);
@@ -241,4 +330,120 @@ fn firing_a_janitor_mid_job_reopens_the_job() {
     }
     assert!(app.world().get_entity(janitor).is_err(), "walked off the site");
     assert_eq!(state(&app, job), Some(JobState::Open), "nobody left to do it");
+}
+
+#[test]
+fn technician_can_remove_a_wall_from_outside_a_sealed_room() {
+    use sim::build::Construction;
+    use sim::grid::Grid;
+    use sim::protocol::build::WallId;
+    use sim::protocol::coords::WallRun;
+
+    let mut app = server();
+    let inside = TilePos::new(30, 30, 0);
+    let outside = inside.offset(0, 1);
+    for edge in inside.edges() {
+        app.world_mut().resource_mut::<Grid>().set_wall(edge, WallId(1));
+    }
+    command(
+        &mut app,
+        StaffCommand::HireAt {
+            role: StaffRole::Technician,
+            tile: outside,
+        },
+    );
+    app.insert_resource(Construction::Staffed);
+    let edge = inside.south_edge();
+    command(
+        &mut app,
+        BuildCommand::RemoveWalls {
+            run: WallRun {
+                start: edge.start(),
+                axis: edge.axis,
+                len: 1,
+            },
+        },
+    );
+    for _ in 0..200 {
+        tick(&mut app);
+        if !app.world().resource::<Grid>().has_wall(edge) {
+            return;
+        }
+    }
+    panic!("technician could not demolish the wall from outside");
+}
+
+#[test]
+fn technician_repositions_a_stocked_cabinet_after_reloading_the_move_order() {
+    use sim::protocol::economy::{Money, Stock};
+
+    let mut app = server();
+    place(&mut app, "food_cabinet", 35, 46, 0);
+    let from = TilePos::new(35, 46, 0);
+    let to = from.offset(1, 0); // The footprints overlap for one tile.
+    let cabinet = app.world().resource::<ObjectIndex>().top_at(from).unwrap();
+    let source = app
+        .world()
+        .resource::<ObjectIndex>()
+        .get(cabinet)
+        .unwrap()
+        .clone();
+    let stock = {
+        let mut stock = app.world_mut().get_mut::<Stock>(cabinet).unwrap();
+        for slot in &mut stock.slots {
+            slot.auto_restock = false;
+        }
+        stock.slots[0].units = 7;
+        stock.slots[0].incoming = 1;
+        stock.slots[0].due = Some(10_000);
+        stock.slots[0].price = Money::credits(19);
+        stock.clone()
+    };
+    app.world_mut().get_mut::<sim::wear::Upkeep>(cabinet).unwrap().wear = 24.0;
+    let rotation = Rotation::quarter_turns(1);
+    command(
+        &mut app,
+        BuildCommand::MoveObject {
+            source,
+            origin: to,
+            rotation,
+        },
+    );
+    for _ in 0..120 {
+        tick(&mut app);
+    }
+    assert_eq!(
+        app.world().resource::<ObjectIndex>().top_at(from),
+        Some(cabinet)
+    );
+    assert_eq!(app.world().resource::<sim::build::Blueprints>().len(), 1);
+
+    let info = sim::save::save_info(app.world_mut(), None);
+    let bytes = sim::save::capture(app.world_mut(), info).encode().unwrap();
+    let mut app = server();
+    sim::save::restore(
+        app.world_mut(),
+        &sim::save::format::read_file(&bytes).unwrap(),
+    )
+    .unwrap();
+    let cabinet = app.world().resource::<ObjectIndex>().top_at(from).unwrap();
+    command(
+        &mut app,
+        StaffCommand::HireAt {
+            role: StaffRole::Technician,
+            tile: from.offset(3, 1),
+        },
+    );
+    for _ in 0..1000 {
+        tick(&mut app);
+        if app.world().resource::<sim::build::Blueprints>().is_empty() {
+            break;
+        }
+    }
+    let index = app.world().resource::<ObjectIndex>();
+    assert_eq!(index.top_at(from), None);
+    assert_eq!(index.top_at(to), Some(cabinet));
+    assert_eq!(index.get(cabinet).unwrap().rotation, rotation);
+    assert_eq!(app.world().get::<Stock>(cabinet), Some(&stock));
+    assert!(app.world().get::<sim::wear::Upkeep>(cabinet).unwrap().wear >= 24.0);
 }

@@ -9,6 +9,22 @@ use view::mesh::{FLOOR_TOP, Faces, MeshBuilder, linear};
 
 use crate::{ActiveTool, RoomPreview, Selection, TileMark, Tool};
 
+/// Two boot prints on the floor, facing the same way as the worker.
+pub(crate) fn staff_footprints(mesh: &mut MeshBuilder, spot: content::Pose, invalid: bool) {
+    let tint = if invalid { super::INVALID } else { [0.12, 0.86, 1.0, 0.95] };
+    let turn = Quat::from_rotation_y(spot.yaw);
+    let point = |x, z| spot.pos + turn * Vec3::new(x, 0.14, z);
+    for x in [-0.14, 0.14] {
+        // The broader toe and separate heel make the facing visible from above.
+        for (back, front, heel, toe) in [(-0.20, -0.08, 0.06, 0.06), (-0.046, 0.18, 0.066, 0.086)] {
+            mesh.quad([
+                point(x - heel, back), point(x - toe, front),
+                point(x + toe, front), point(x + heel, back),
+            ], Vec3::Y, tint);
+        }
+    }
+}
+
 #[derive(Component)]
 pub(crate) struct RoomGhost;
 

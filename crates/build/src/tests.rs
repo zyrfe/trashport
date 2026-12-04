@@ -17,6 +17,7 @@ fn data() -> GameData {
         stocks: Vec::new(),
         tags: Vec::new(),
         buildable: true,
+        operated: false,
     };
     GameData {
         objects: vec![
@@ -80,6 +81,7 @@ struct Fixture {
     data: GameData,
     objects: ObjectIndex,
     next_entity: u32,
+    metas: content::ModelMetas,
 }
 
 impl Fixture {
@@ -96,12 +98,15 @@ impl Fixture {
             data,
             objects: ObjectIndex::default(),
             next_entity: 1,
+            metas: Default::default(),
         }
     }
 
     fn ctx(&self) -> BuildContext<'_> {
         BuildContext {
             grid: &self.grid,
+            metas: &self.metas,
+        moving: None,
             site: &self.site,
             data: &self.data,
             objects: &self.objects,
@@ -129,6 +134,7 @@ impl Fixture {
                     self.next_entity += 1;
                     self.objects.insert(entity, object.clone());
                 }
+                BuildChange::MoveObject { entity, object, .. } => self.objects.insert(*entity, object.clone()),
                 BuildChange::DespawnObject { entity, .. } => self.objects.remove(*entity),
                 BuildChange::CancelBlueprint { .. } => unreachable!("this harness plans no blueprints"),
             }
@@ -813,6 +819,19 @@ fn doorways_go_on_bare_edges_or_replace_walls() {
 }
 
 #[test]
+fn a_door_move_to_a_blocked_edge_leaves_both_edges_alone() {
+    let mut f = Fixture::new();
+    let from = TilePos::new(2, 2, 0).west_edge();
+    let to = TilePos::new(8, 8, 0).west_edge();
+    f.run(doorway(from)).unwrap();
+    f.run(place("cabinet", 8, 8, 0, 0)).unwrap();
+    assert!(matches!(f.run(BuildCommand::MoveDoor { from, to }),
+        Err(BuildRejection::DoorwayBlocked(_))));
+    assert_eq!(f.grid.wall(from), DOOR);
+    assert_eq!(f.grid.wall(to), WallId::NONE);
+}
+
+#[test]
 fn nothing_may_block_either_side_of_a_doorway() {
     let mut f = Fixture::new();
     // A doorway between (5, 5) and (5, 4).
@@ -991,4 +1010,37 @@ fn wide_stairs_cut_and_protect_both_columns() {
     // z = 3 at x = 13, upstairs.
     f.run(walls((13, 3), (14, 3), 1)).unwrap();
     assert_eq!(refusal(&f, wide(12, 3, 0, 0)), StairsRejection::TopWall);
+}
+
+#[test]
+fn planned_stations_protect_the_staff_socket_and_its_wall_edges() {
+    let mut f = Fixture::new();
+    let root = content::find_assets_root().unwrap();
+    f.data = content::load_game_data(&root).unwrap();
+    f.metas = content::ModelMetas::load(&root, &f.data.objects);
+    let origin = TilePos::new(20, 20, 0);
+    for rotation in Rotation::ALL {
+        for (id, staff_side) in [("service_counter", -1), ("noodle_counter", -1),
+                                 ("grill_unit", 1), ("rock_oven", 1), ("deep_fryer", 1)] {
+            let object = PlacedObject::new(f.data.object(id).unwrap(), origin, rotation, None);
+            let step = rotation.facing() * staff_side;
+            let mut plans = Blueprints::default();
+            let blueprint = Entity::from_raw_u32(1).unwrap();
+            plans.insert(blueprint, BlueprintWork::Object { object: object.clone(), cut: vec![] }, 0);
+            for base in object.tiles() {
+                let staff = base.offset(step.x, step.y);
+                let edge = base.edges().into_iter().find(|edge| edge.tiles().contains(&staff)).unwrap();
+                let ctx = BuildContext { plans: Some(&plans), ..f.ctx() };
+                assert_eq!(check_wall_placement(&ctx, edge, PANEL), Err(BuildRejection::WallBlocksStaffPosition));
+                let blocker = PlacedObject::new(f.data.object("trash_bin").unwrap(), staff, rotation, None);
+                assert_eq!(check_object_placement(&ctx, &blocker), Err(BuildRejection::StaffSpaceBlocked));
+
+                let mut walls = Blueprints::default();
+                walls.insert(blueprint, BlueprintWork::Wall { edge, wall: PANEL }, 0);
+                let ctx = BuildContext { plans: Some(&walls), ..f.ctx() };
+                assert_eq!(check_object_placement(&ctx, &object), Err(BuildRejection::WallBlocksStaffPosition));
+                assert!(check_object_placement(&f.ctx(), &object).is_ok());
+            }
+        }
+    }
 }

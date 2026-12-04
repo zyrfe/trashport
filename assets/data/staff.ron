@@ -1,9 +1,10 @@
 // Staff the port can hire. Loaded by server and client at startup.
 //
-// role:        Janitor | Technician | Clerk | Cook. Janitors and technicians
-//              take jobs from the board; clerks and cooks are assigned to a
-//              room (rooms.ron names them "clerk" and "cook") and work a post
-//              there: a counter's staff side, a grill
+// role:        Janitor | Technician | Clerk | Cook | Researcher. Janitors and
+//              technicians take jobs from the board; clerks, cooks and
+//              researchers are assigned to a room (rooms.ron names them
+//              "clerk", "cook" and "researcher") and work a post there: a
+//              counter's staff side, a grill, a Tinkering Bench
 // name:        display name of the role
 // hire_fee:    paid once when hired, in credits
 // wage:        paid every game day at the rollover, in credits. If the wallet
@@ -40,5 +41,12 @@
         hire_fee: 200,
         wage: 150,
         description: "Learned to cook from a crashed freighter's manual. Most of it.",
+    ),
+    (
+        role: Researcher,
+        name: "Researcher",
+        hire_fee: 300,
+        wage: 200,
+        description: "Holds a doctorate in something. Will not say what. Makes the bench go faster.",
     ),
 ]

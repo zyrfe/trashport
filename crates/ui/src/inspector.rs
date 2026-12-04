@@ -52,7 +52,10 @@ pub struct InspectorPlugin;
 
 impl Plugin for InspectorPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<PendingPrices>()
+        crate::cabinet::install(app);
+        app.init_resource::<buildtools::ActiveTool>()
+            .add_observer(begin_move)
+            .init_resource::<PendingPrices>()
             .init_resource::<Holds>()
             .init_resource::<crate::panels::InlineConfirm>()
             .init_resource::<crate::panels::TextEntry>()
@@ -117,6 +120,7 @@ impl PanelShape {
 #[derive(Component)]
 pub struct InspectorPanel {
     pub shape: PanelShape,
+    moving: bool,
 }
 
 /// A text refreshed from the selection every frame.
@@ -308,6 +312,7 @@ fn spawn_inspector(mut commands: Commands) {
     commands.spawn((
         InspectorPanel {
             shape: PanelShape::Empty,
+            moving: false,
         },
         Node {
             position_type: PositionType::Absolute,
@@ -622,14 +627,64 @@ fn status_block() -> impl Bundle {
     )
 }
 
-fn demolish_row() -> impl Bundle {
-    (
-        column(6.0),
-        Pickable::IGNORE,
-        children![
-            divider(),
-            button("\u{1F69C} Demolish", 15.0, DemolishButton),
-            (
+#[derive(Component)]
+pub(crate) struct MoveEquipment;
+
+fn begin_move(
+    event: On<Activate>,
+    buttons: Query<(), With<MoveEquipment>>,
+    selection: Res<Selection>,
+    objects: Query<&PlacedObject>,
+    data: Res<GameData>,
+    mut active: ResMut<buildtools::ActiveTool>,
+    mut confirm: ResMut<crate::panels::InlineConfirm>,
+) {
+    if !buttons.contains(event.entity) {
+        return;
+    }
+    if let Some(entity) = selection.entity
+        && let Ok(object) = objects.get(entity)
+        && data
+            .object(&object.def)
+            .is_some_and(|def| def.movable_equipment())
+    {
+        active.tool = buildtools::Tool::Move(entity);
+        active.rotation = object.rotation;
+        confirm.demolish = false;
+    }
+}
+
+fn equipment_actions(parent: &mut ChildSpawnerCommands, movable: bool, moving: bool) {
+    if moving {
+        parent.spawn(divider());
+        parent.spawn(text_colored(
+            "Move queued for a technician",
+            SMALL,
+            500,
+            MUTED,
+        ));
+        return;
+    }
+    parent
+        .spawn((column(6.0), Pickable::IGNORE))
+        .with_children(|actions| {
+            actions.spawn(divider());
+            actions
+                .spawn((
+                    Node {
+                        justify_content: JustifyContent::FlexEnd,
+                        column_gap: px(8),
+                        ..default()
+                    },
+                    Pickable::IGNORE,
+                ))
+                .with_children(|row| {
+                    if movable {
+                        row.spawn(equipment_button("Move", TEXT, MoveEquipment));
+                    }
+                    row.spawn(equipment_button("Demolish…", MUTED, DemolishButton));
+                });
+            actions.spawn((
                 DemolishConfirm,
                 Node {
                     display: Display::None,
@@ -647,13 +702,34 @@ fn demolish_row() -> impl Bundle {
                     button("Yes, demolish", 15.0, DemolishYes),
                     button("Keep it", 15.0, DemolishNo),
                 ],
-            ),
-        ],
+            ));
+        });
+}
+
+fn equipment_button(label: &str, color: Color, marker: impl Bundle) -> impl Bundle {
+    (
+        bevy::ui_widgets::Button,
+        bevy::picking::hover::Hovered::default(),
+        Styled::default(),
+        marker,
+        Node {
+            padding: UiRect::axes(px(8), px(4)),
+            ..button_node()
+        },
+        BackgroundColor(BUTTON),
+        children![(
+            Text::new(label),
+            font(13.0, 500),
+            TextColor(color),
+            KeepColor,
+            Pickable::IGNORE
+        )],
     )
 }
 
 /// Builds the panel's layout when the selection changes what it should show.
 fn rebuild_inspector(
+    plans: Option<Res<build::Blueprints>>,
     mut commands: Commands,
     selection: Res<Selection>,
     objects: Query<(&PlacedObject, Option<&Stock>)>,
@@ -667,10 +743,13 @@ fn rebuild_inspector(
 ) {
     let shape = shape_for(&selection, &objects, &ships, &peons, &nests, &rooms, &data);
     let (entity, mut panel, mut node) = panel.into_inner();
-    if panel.shape == shape {
+    let object = shape.entity().and_then(|e| objects.get(e).ok()).map(|(object, _)| object);
+    let moving = object.is_some_and(|o| plans.as_ref().is_some_and(|p| p.move_of(o).is_some()));
+    if panel.shape == shape && panel.moving == moving {
         return;
     }
     panel.shape = shape.clone();
+    panel.moving = moving;
     // A new selection starts with no confirmation open.
     if *confirm != crate::panels::InlineConfirm::default() {
         *confirm = crate::panels::InlineConfirm::default();
@@ -681,16 +760,21 @@ fn rebuild_inspector(
     } else {
         Display::Flex
     };
+    let movable = object.and_then(|o| data.object(&o.def)).is_some_and(|def| def.movable_equipment());
     let mut builder = commands.entity(entity);
     builder.with_children(|parent| match shape {
         PanelShape::Empty => {}
-        PanelShape::Stock { slots, .. } => {
+        PanelShape::Stock { entity: cabinet, slots } => {
             parent.spawn(header());
             parent.spawn(status_block());
             for index in 0..slots {
                 parent.spawn(slot_block(index));
+                if objects.get(cabinet).ok().and_then(|(o, _)| data.object(&o.def))
+                    .and_then(|def| def.cabinet_kind()).is_some() {
+                    crate::cabinet::shelf(parent, cabinet, index);
+                }
             }
-            parent.spawn(demolish_row());
+            equipment_actions(parent, movable, moving);
         }
         PanelShape::Pump { .. } => {
             parent.spawn(header());
@@ -724,7 +808,7 @@ fn rebuild_inspector(
                     field(Field::PumpFair, SMALL, 600, MUTED),
                 ],
             ));
-            parent.spawn(demolish_row());
+            equipment_actions(parent, movable, moving);
         }
         PanelShape::Pad { .. } => {
             parent.spawn(header());
@@ -751,12 +835,12 @@ fn rebuild_inspector(
                 500,
                 MUTED,
             ));
-            parent.spawn(demolish_row());
+            equipment_actions(parent, movable, moving);
         }
         PanelShape::Plain { .. } => {
             parent.spawn(header());
             parent.spawn(status_block());
-            parent.spawn(demolish_row());
+            equipment_actions(parent, movable, moving);
         }
         PanelShape::Room { .. } => crate::room_panel::spawn_layout(parent),
         PanelShape::Nest { .. } => {
@@ -1053,8 +1137,10 @@ fn refresh_fields(
                 stock
                     .and_then(|s| s.slots.get(i))
                     .map_or(String::new(), |slot| {
-                        data.good(&slot.good)
-                            .map_or(slot.good.clone(), |g| g.name.clone())
+                        let name = data.good(&slot.good).map_or(slot.good.as_str(), |g| g.name.as_str());
+                        if let Some(next) = slot.next_good.as_ref().and_then(|id| data.good(id)) {
+                            format!("{name} → {}", next.name)
+                        } else { name.to_owned() }
                     })
             }
             Field::SlotPrice(i) => slot_price(i).map_or(String::new(), |p| p.amount()),

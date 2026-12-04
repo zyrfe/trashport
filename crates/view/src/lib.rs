@@ -21,6 +21,7 @@ pub mod blueprints;
 pub mod carried;
 pub mod characters;
 pub mod clock;
+mod fuel_gauge;
 pub mod environment;
 mod hatches;
 pub mod hats;
@@ -103,6 +104,7 @@ impl Plugin for ViewPlugin {
             .init_resource::<reach::ReachMarkers>()
             .add_observer(reach::queue_inserted_object)
             .add_observer(reach::queue_discarded_object)
+            .add_observer(objects::position_object)
             .add_observer(objects::add_object_visual)
             .add_observer(blueprints::add_blueprint_visual)
             .init_resource::<blueprints::BlueprintAssets>()
@@ -110,6 +112,9 @@ impl Plugin for ViewPlugin {
             .add_observer(ships::add_ship_visual)
             .add_observer(pests::add_nest_visual)
             .add_observer(characters::mark_instance_ready)
+            .add_observer(hats::dress_character)
+            .add_observer(fuel_gauge::bind_needle)
+            .add_systems(Update, fuel_gauge::update_needles)
             .add_systems(Startup, (environment::setup_lighting, setup_materials))
             .add_systems(
                 Update,
@@ -148,6 +153,7 @@ impl Plugin for ViewPlugin {
                         mess::animate_breakdowns,
                         reach::update_reach_markers.after(reach::update_reachability),
                         rooms::update_room_labels,
+                        rooms::restroom_signs,
                         labels::place_anchors,
                     )
                         .chain()
@@ -156,7 +162,6 @@ impl Plugin for ViewPlugin {
                     (
                         characters::build_graphs,
                         characters::link_rigs,
-                        hats::attach_hats,
                         characters::drive_rigs,
                         mess::sway_working_staff,
                         clock::pause_animations,

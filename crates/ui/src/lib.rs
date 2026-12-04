@@ -11,9 +11,9 @@
 //!   room tool's palette and options.
 //! - Right: the [`inspector`] for whatever is selected, rooms included
 //!   ([`room_panel`]).
-//! - Left: the [`ledger`], the [`staff`] panel, the [`rooms_list`] and the
-//!   [`port`] panel; in the middle the [`research`] panel. One at a time
-//!   ([`panels`]).
+//! - Below the top-right buttons: [`ledger`], [`staff`], [`rooms_list`] and
+//!   [`research`]. The [`port`] panel opens on the left beneath its class
+//!   chip. Management panels open one at a time ([`panels`]).
 //! - Under the class chip, the new-player [`guide`]: the current chapter's
 //!   goals as a checklist, which folds to one line and steps aside for the
 //!   panels on the left (G or the HUD's Guide button hides it). What its
@@ -34,6 +34,8 @@
 //! Esc backs out one step at a time ([`panels`]).
 
 mod audio;
+mod cabinet;
+mod blueprint;
 pub mod celebrate;
 pub mod guide;
 pub mod guide_sync;
@@ -82,6 +84,7 @@ pub struct UiInputSystems;
 
 impl Plugin for UiPlugin {
     fn build(&self, app: &mut App) {
+        blueprint::install(app);
         app.add_plugins(InspectorPlugin)
             // Everything a little larger than Bevy's 1:1, for a game that is
             // played maximized and read at a glance.

@@ -84,6 +84,7 @@ pub mod customers;
 pub mod life;
 pub mod needs;
 pub mod queue;
+mod crowd;
 pub mod roomstaff;
 mod save;
 pub mod senses;
@@ -100,7 +101,7 @@ use bevy_replicon::prelude::*;
 use build::{ObjectIndex, ObjectKey};
 use content::{ModelMetas, Pose, yaw_towards};
 use economy::{
-    Choice, EconomySystems, SaleAt, Till, choose_purchase, has_kind_in_stock, sells_kind,
+    Choice, EconomySystems, SaleAt, Till, choose_for_species, has_kind_in_stock, sells_kind,
 };
 use fields::Fields;
 use jobs::{JobBoard, JobsSystems, Worker};
@@ -143,7 +144,10 @@ impl Plugin for PeonsPlugin {
             .replicate::<PeonStatus>()
             .replicate::<StaffMember>()
             .replicate::<Occupying>()
+            .replicate::<protocol::rooms::RestroomOccupied>()
             .replicate_resource::<StaffRoster>()
+            .replicate_resource::<protocol::peons::QueueLanes>()
+            .add_client_message::<protocol::peons::QueuePaint>(Channel::Ordered)
             .add_client_message::<StaffCommand>(Channel::Ordered)
             .add_message::<ObjectUsed>()
             .init_resource::<PeonRng>()
@@ -155,11 +159,12 @@ impl Plugin for PeonsPlugin {
             .add_observer(spawn_crew)
             .add_observer(spawn_passengers)
             .add_observer(recall_crew)
+            .add_observer(leave_moved_equipment)
             .add_observer(remove_left_behind)
-            .add_systems(Startup, staff::open_roster.run_if(net::is_server))
+            .add_systems(Startup, (staff::open_roster, queue::open_lanes).run_if(net::is_server))
             .add_systems(
                 Update,
-                staff::receive_staff_commands
+                (staff::receive_staff_commands, queue::receive_paint)
                     .in_set(clock::CommandStep::Staff)
                     .run_if(net::is_server),
             )
@@ -182,7 +187,9 @@ impl Plugin for PeonsPlugin {
                     prune_claims,
                     roomstaff::assign_room_staff,
                     run_peons,
+                    publish_restroom_occupancy,
                     roomstaff::report_room_staff,
+                    roomstaff::mark_operated,
                     staff::update_roster,
                 )
                     .chain()
@@ -286,6 +293,8 @@ pub enum Station {
     Counter,
     /// A cooker's staff side: cooking the room's orders.
     Kitchen,
+    /// An `operated` object, such as a Tinkering Bench: working it.
+    Bench,
 }
 
 /// What a peon is doing. Server only.
@@ -344,6 +353,8 @@ pub enum Task {
     },
     /// Staff: walking in from where they were hired.
     Arrive,
+    /// Staff: stepping outside after installing the only usable exit.
+    ExitRoom { to: TilePos },
     /// Staff: walking to a claimed job.
     GoWork { job: JobId },
     /// Staff: doing a claimed job.
@@ -457,7 +468,11 @@ impl Task {
             Task::Buy { .. } => Activity::Buying,
             Task::Rest { .. } | Task::Break => Activity::Resting,
             Task::Board { .. } => Activity::Boarding,
-            Task::Work { .. } => Activity::Working,
+            Task::Work { .. }
+            | Task::Serve {
+                station: Station::Bench,
+                ..
+            } => Activity::Working,
             Task::Serve { .. } => Activity::Serving,
             Task::Visit { stage, .. } => stage.activity(moving),
             _ if moving => Activity::Walking,
@@ -953,6 +968,63 @@ fn crew_of(peon: &Peon) -> Option<Entity> {
     }
 }
 
+/// Release posts and queues at the old location. A diner with a meal can
+/// finish it standing up when the table is carried away.
+fn leave_moved_equipment(
+    moved: On<build::EquipmentMoved>,
+    clock: Res<GameClock>,
+    mut peons: Query<(&mut Brain, &mut Walker, &mut PeonMotion)>,
+) {
+    use visit::{SeatFor, Stage};
+    for (mut brain, mut walker, mut motion) in &mut peons {
+        if brain.task.object() != Some(moved.0) {
+            continue;
+        }
+        let next = match brain.task {
+            Task::Visit {
+                room,
+                need,
+                stage:
+                    Stage::Seat {
+                        meal: SeatFor::Meal(order),
+                        since,
+                        until,
+                        ..
+                    },
+            } => Task::Visit {
+                room,
+                need,
+                stage: Stage::Stand {
+                    order,
+                    since,
+                    until,
+                },
+            },
+            Task::Visit {
+                room,
+                need,
+                stage:
+                    Stage::ToSeat {
+                        meal: SeatFor::Meal(order),
+                        ..
+                    },
+            } => Task::Visit {
+                room,
+                need,
+                stage: Stage::Stand {
+                    order,
+                    since: clock.tick,
+                    until: None,
+                },
+            },
+            _ => Task::Think,
+        };
+        walker.stop();
+        motion.moving = false;
+        brain.set_task(next, clock.tick);
+    }
+}
+
 fn recall_crew(recall: On<RecallCrew>, mut peons: Query<(&Peon, &mut Brain)>) {
     for (peon, mut brain) in &mut peons {
         if ship_of(peon) == Some(recall.ship) && !brain.recalled {
@@ -1040,6 +1112,8 @@ pub struct NestSpot {
 pub struct Surroundings<'a> {
     pub now: u64,
     pub nav: &'a NavGrid,
+    pub lanes: Option<&'a protocol::peons::QueueLanes>,
+    crowd: crowd::Crowd,
     pub index: &'a ObjectIndex,
     pub metas: &'a ModelMetas,
     pub data: &'a GameData,
@@ -1072,6 +1146,8 @@ impl<'a> Surroundings<'a> {
         Self {
             now,
             nav,
+            lanes: None,
+            crowd: Default::default(),
             index,
             metas,
             data,
@@ -1157,19 +1233,7 @@ impl<'a> Surroundings<'a> {
     /// Where a peon stands to use an object: its `use` socket, or the tile
     /// in front of it.
     pub fn use_spot(&self, object: &PlacedObject) -> Pose {
-        self.metas.object_socket(object, "use").unwrap_or_else(|| {
-            let facing = object.rotation.facing();
-            let size = object.size;
-            let reach = if object.rotation.is_sideways() {
-                size.w as f32
-            } else {
-                size.d as f32
-            } * 0.5
-                + 0.5;
-            let forward = Vec3::new(facing.x as f32, 0.0, facing.y as f32);
-            let pos = object.center() + forward * reach;
-            Pose::new(pos, yaw_towards(-forward))
-        })
+        self.metas.use_spot(object)
     }
 
     /// Plans a route from `from` to `spot` through `tile`.
@@ -1379,7 +1443,12 @@ pub fn walk(
                 walker.reached = mark;
             }
         } else {
-            motion.pos += delta / distance * budget;
+            let direction = delta / distance;
+            motion.pos = if !goal.straight && level_of_y(target.y) == level_of_y(walker.from.y) {
+                world.crowd.advance(motion.pos, direction, budget, target, world.nav)
+            } else {
+                motion.pos + direction * budget
+            };
             budget = 0.0;
         }
     }
@@ -1455,6 +1524,8 @@ pub enum ShopSearch {
     SoldOut,
     /// Objects sell it, but every reachable one is out of order.
     OutOfOrder,
+    /// The reachable shops with stock have no waiting place.
+    LineFull,
     /// Every object that sells it has been tried already.
     AllTried,
     /// Nothing that sells it can be reached.
@@ -1472,10 +1543,18 @@ pub fn find_shop(
     kind: GoodKind,
     exclude: &[Entity],
 ) -> ShopSearch {
+    find_shop_with_lines(world, stocks, from, kind, exclude, None)
+}
+
+pub(crate) fn find_shop_with_lines(
+    world: &Surroundings, stocks: &Query<&mut Stock>, from: Vec3, kind: GoodKind,
+    exclude: &[Entity], claims: Option<&Claims>,
+) -> ShopSearch {
     let level = world.level_at(from);
     let Some(start) = world.walkable_near(from) else {
         return ShopSearch::Unreachable;
     };
+    let mut full_reachable = false;
     let mut sold_out_reachable = false;
     let mut broken_reachable = false;
     let mut tried = false;
@@ -1508,6 +1587,12 @@ pub fn find_shop(
         if world.is_broken(entity) {
             broken_reachable |= world.nav.reachable(start, tile);
         } else if has_kind_in_stock(stock, world.data, kind) {
+            let head = TilePos::from_world(socket.pos, object.origin.level);
+            if claims.is_some_and(|claims| queue::painted_path(world, head)
+                .is_some_and(|lane| claims.line_len(entity) >= lane.len())) {
+                full_reachable |= world.nav.reachable(start, tile);
+                continue;
+            }
             candidates.push((entity, socket, tile));
         } else if world.nav.reachable(start, tile) {
             sold_out_reachable = true;
@@ -1516,7 +1601,24 @@ pub fn find_shop(
     let goals: Vec<TilePos> = candidates.iter().map(|(_, _, tile)| *tile).collect();
     match world.nav.find_path_to_any(start, &goals) {
         Some((i, path)) => {
-            let (object, socket, tile) = candidates[i];
+            let mut selected = i;
+            let mut path = path;
+            if let Some(claims) = claims.filter(|c| c.line_len(candidates[i].0) > 0) {
+                let mut best = path.tiles.len() as f32 + claims.line_len(candidates[i].0) as f32 * tuning::LOOSE_LINE_METRES;
+                for (j, &(other, spot, end)) in candidates.iter().enumerate() {
+                    let wait = claims.line_len(other) as f32 * tuning::LOOSE_LINE_METRES;
+                    if j == i || from.distance(spot.pos) + wait >= best { continue; }
+                    if let Some(route) = world.nav.find_path(start, end) {
+                        let cost = route.tiles.len() as f32 + wait;
+                        if cost < best {
+                            best = cost;
+                            selected = j;
+                            path = route;
+                        }
+                    }
+                }
+            }
+            let (object, socket, tile) = candidates[selected];
             let here = TilePos::from_world(from, level);
             let route = world.route_along(path, here == start, tile, socket.pos);
             ShopSearch::Found {
@@ -1526,6 +1628,7 @@ pub fn find_shop(
                 tile,
             }
         }
+        None if full_reachable => ShopSearch::LineFull,
         None if sold_out_reachable => ShopSearch::SoldOut,
         None if broken_reachable => ShopSearch::OutOfOrder,
         None if tried => ShopSearch::AllTried,
@@ -1611,6 +1714,9 @@ pub(crate) fn wander_spot(
     let r = tuning::WANDER_RADIUS;
     for _ in 0..8 {
         let tile = here.offset(rng.i32(-r..=r), rng.i32(-r..=r));
+        if world.rooms.is_some_and(|rooms| rooms.iter().any(|r| r.kind() == "restroom" && r.contains(tile))) {
+            continue;
+        }
         if tile != start && world.nav.is_walkable(tile) && world.nav.reachable(start, tile) {
             let yaw = rng.f32() * std::f32::consts::TAU - std::f32::consts::PI;
             return Some(Pose::new(tile.center(), yaw));
@@ -1662,6 +1768,7 @@ pub(crate) fn go_home(
 /// thought it leaves.
 fn purchase(
     buyer: Entity,
+    species: &str,
     object: Entity,
     need: Need,
     at: TilePos,
@@ -1674,7 +1781,7 @@ fn purchase(
 ) -> Thought {
     *brain.attempts(need) += 1;
     let (thought, feeling) = purchase_at(
-        buyer, object, need, at, brain, status, stocks, till, world, rng,
+        buyer, species, object, need, at, brain, status, stocks, till, world, rng,
     );
     brain.mood.feel(feeling);
     if thought == Thought::Satisfied {
@@ -1688,6 +1795,7 @@ fn purchase(
 
 fn purchase_at(
     buyer: Entity,
+    species: &str,
     object: Entity,
     need: Need,
     at: TilePos,
@@ -1705,12 +1813,13 @@ fn purchase_at(
     let (Ok(mut stock), Some(kind)) = (stocks.get_mut(object), good_kind_for(need)) else {
         return (Thought::OutOfStock, Feeling::SoldOut);
     };
-    let choice = choose_purchase(
+    let choice = choose_for_species(
         &stock,
         &till.data,
         kind,
         brain.effective_tolerance(),
         rng.f64(),
+        species,
     );
     match choice {
         Choice::Buy(slot) => {
@@ -1751,6 +1860,7 @@ pub struct Commons<'a> {
 /// The world as the peons see it this tick, read-only.
 #[derive(SystemParam)]
 pub struct PeonWorld<'w, 's> {
+    lanes: Option<Res<'w, protocol::peons::QueueLanes>>,
     pub clock: Res<'w, GameClock>,
     pub nav: Res<'w, NavGrid>,
     pub index: Res<'w, ObjectIndex>,
@@ -1810,6 +1920,8 @@ fn run_peons(
     let world = Surroundings {
         now,
         nav: &view.nav,
+        lanes: view.lanes.as_deref(),
+        crowd: crowd::Crowd::from_walkers(peons.iter().map(|(_, _, brain, _, motion, ..)| (brain.serial, motion.pos))),
         index: &view.index,
         metas: &view.metas,
         data: &view.data,
@@ -1854,7 +1966,8 @@ fn run_peons(
         .map(|(entity, _, brain, ..)| (brain.serial, entity))
         .collect();
     ordered.sort();
-    for (_, entity) in ordered {
+    for (serial, entity) in ordered {
+        world.crowd.current.set(serial);
         let Ok((
             _,
             peon,
@@ -1987,6 +2100,7 @@ fn run_peons(
             Some(_) => brain.walk_speed(),
             None => brain.walk_speed() * world.staff_walk(),
         };
+        queue::switch_line(entity, &mut brain, &mut walker, motion.pos, &world, &mut commons, &stocks);
         match brain.task {
             Task::Think => {}
             Task::Loiter { until } => {
@@ -2008,6 +2122,16 @@ fn run_peons(
                     *brain.attempts(need) += 1;
                     brain.tried.push(object);
                     motion.moving = false;
+                    brain.set_task(Task::Think, now);
+                } else if commons.claims.place(object, entity).is_none()
+                    && commons.lines.slot(&world, object, commons.claims.line_len(object)).is_none()
+                {
+                    walker.stop();
+                    motion.moving = false;
+                    set_thought(&mut status, Thought::QueueTooLong, now);
+                    brain.mood.feel(needs::Feeling::LongWait);
+                    *brain.attempts(need) += 1;
+                    brain.tried.push(object);
                     brain.set_task(Task::Think, now);
                 } else if !commons.claims.is_first(object, entity)
                     && queue::should_join(
@@ -2068,6 +2192,8 @@ fn run_peons(
                 need,
                 since,
             } => {
+                let slot = commons.claims.place(object, entity)
+                    .and_then(|place| commons.lines.slot(&world, object, place));
                 if !stocks.contains(object) {
                     motion.moving = false;
                     *brain.attempts(need) += 1;
@@ -2101,32 +2227,24 @@ fn run_peons(
                             },
                             now,
                         );
+                    } else if start_walk(&mut walker, motion.pos, socket, false, &world) {
+                        brain.set_task(Task::GoShop { object, need, socket }, now);
                     } else {
-                        if !start_walk(&mut walker, motion.pos, socket, false, &world) {
-                            start_straight_walk(&mut walker, motion.pos, socket, &world);
-                        }
-                        brain.set_task(
-                            Task::GoShop {
-                                object,
-                                need,
-                                socket,
-                            },
-                            now,
-                        );
+                        commons.claims.leave(object, entity);
+                        brain.tried.push(object);
+                        *brain.attempts(need) += 1;
+                        set_thought(&mut status, Thought::CannotReach, now);
+                        brain.set_task(Task::Think, now);
                     }
-                } else if now.saturating_sub(since) > brain.patience() {
+                } else if now.saturating_sub(since) > brain.patience() || slot.is_none() {
                     motion.moving = false;
                     commons.claims.leave(object, entity);
                     brain.mood.feel(needs::Feeling::LongWait);
                     *brain.attempts(need) += 1;
                     brain.tried.push(object);
                     brain.set_task(Task::Think, now);
-                } else if let Some(place) = commons.claims.place(object, entity)
-                    && let Some(slot) = commons.lines.slot(&world, object, place)
-                {
-                    shuffle_towards(&mut motion, slot, speed);
-                } else {
-                    motion.moving = false;
+                } else if let Some(slot) = slot {
+                    queue::move_to_slot(&mut walker, &mut motion, slot, speed, &world);
                 }
             }
             Task::Buy {
@@ -2139,6 +2257,7 @@ fn run_peons(
                     let at = world.tile_at(motion.pos);
                     let thought = purchase(
                         entity,
+                        &peon.species,
                         object,
                         need,
                         at,
@@ -2268,6 +2387,7 @@ fn run_peons(
                 if visitor.is_some() {
                     visit::step(
                         entity,
+                        &peon.species,
                         room,
                         need,
                         stage,
@@ -2286,6 +2406,7 @@ fn run_peons(
                 }
             }
             Task::Arrive
+            | Task::ExitRoom { .. }
             | Task::GoWork { .. }
             | Task::Work { .. }
             | Task::GoLocker { .. }
@@ -2373,3 +2494,18 @@ mod tests;
 
 #[cfg(test)]
 mod room_tests;
+
+fn publish_restroom_occupancy(
+    mut commands: Commands,
+    life: Res<RoomLife>,
+    rooms: Query<(Entity, &protocol::rooms::Room, Has<protocol::rooms::RestroomOccupied>)>,
+) {
+    for (entity, room, marked) in &rooms {
+        let occupied = life.occupied_restrooms.contains(&room.id);
+        if occupied && !marked {
+            commands.entity(entity).insert(protocol::rooms::RestroomOccupied);
+        } else if marked && !occupied {
+            commands.entity(entity).remove::<protocol::rooms::RestroomOccupied>();
+        }
+    }
+}

@@ -1438,3 +1438,113 @@ fn staff_who_have_been_let_go_cannot_be_moved() {
     );
     assert_eq!(rejections(&mut app).len(), 1);
 }
+
+fn paint_queue(app: &mut App, message: protocol::peons::QueuePaint) {
+    app.world_mut().write_message(FromClient {
+        client_id: ClientId::Server,
+        message,
+    });
+    app.update();
+}
+
+#[test]
+fn painted_queue_is_ordered_editable_and_stops_at_new_walls() {
+    use protocol::peons::{QueueLanes, QueuePaint};
+    let mut app = test_app();
+    place(&mut app, "drink_cabinet", 12, 10, 2);
+    let shop = cabinet(&app);
+    let tile = |x, z| TilePos::new(x, z, 0);
+    let head = tile(12, 9);
+    let path = vec![head, tile(12, 8), tile(13, 8), tile(13, 9)];
+    paint_queue(&mut app, QueuePaint::Paint(path.clone()));
+    paint_queue(&mut app, QueuePaint::Paint(vec![tile(12, 8), tile(14, 8)]));
+    paint_queue(&mut app, QueuePaint::Paint(vec![tile(14, 9), tile(13, 9)]));
+    assert_eq!(app.world().resource::<QueueLanes>().0[&head], path);
+    paint_queue(&mut app, QueuePaint::Paint(vec![tile(13, 8), tile(14, 8)]));
+    let slots = |app: &App| {
+        let w = app.world();
+        let broken = HashSet::default();
+        let mut world = Surroundings::new(
+            0,
+            w.resource(),
+            w.resource(),
+            w.resource(),
+            w.resource(),
+            &broken,
+        );
+        world.lanes = w.get_resource();
+        queue::line_slots(&world, world.index.get(shop).unwrap())
+    };
+    assert_eq!(slots(&app)[3].pos, tile(14, 8).center());
+    let saved = ::save::format::read_file(&::save::save_bytes(app.world_mut()).unwrap()).unwrap();
+    let mut loaded = test_app();
+    ::save::restore(loaded.world_mut(), &saved).unwrap();
+    assert_eq!(
+        loaded.world().resource::<QueueLanes>(),
+        app.world().resource::<QueueLanes>()
+    );
+    wall(&mut app, (13, 8), (13, 9));
+    assert_eq!(slots(&app).len(), 2);
+    paint_queue(&mut app, QueuePaint::Erase(tile(13, 8)));
+    assert!(app.world().resource::<QueueLanes>().0.is_empty());
+}
+
+#[test]
+fn customers_take_painted_places_and_turn_away_when_full() {
+    use protocol::peons::QueuePaint;
+    let mut app = test_app();
+    place(&mut app, "drink_cabinet", 12, 10, 2);
+    stock_everything(&mut app, None);
+    let shop = cabinet(&app);
+    let tile = |x, z| TilePos::new(x, z, 0);
+    let path = vec![tile(12, 9), tile(13, 9), tile(13, 8)];
+    paint_queue(&mut app, QueuePaint::Paint(path.clone()));
+    let first = crew(&mut app, 90, 0).1;
+    run_until(&mut app, 300, "first buyer", |app| {
+        matches!(task(app, first), Some(Task::Buy { .. }))
+    });
+    if let Task::Buy { until, .. } = &mut app.world_mut().get_mut::<Brain>(first).unwrap().task {
+        *until = u64::MAX;
+    }
+    for _ in 0..3 {
+        crew(&mut app, 90, 0);
+    }
+    run_until(&mut app, 250, "customers standing on the bend", |app| {
+        let line = &app.world().resource::<Claims>().queues[&shop];
+        assert!(line.len() <= path.len());
+        line.len() == 3
+            && line[1..].iter().zip(&path[1..]).all(|(&entity, tile)| {
+                motion(app, entity)
+                    .is_some_and(|m| m.pos.distance(tile.center()) < 0.01 && !m.moving)
+            })
+    });
+    let last = app.world().resource::<Claims>().queues[&shop][2];
+    if let Task::Buy { until, .. } = &mut app.world_mut().get_mut::<Brain>(first).unwrap().task {
+        *until = 0;
+    }
+    run_until(&mut app, 80, "customer moving up around the bend", |app| {
+        motion(app, last).is_some_and(|m| m.pos.distance(path[1].center()) < 0.05)
+    });
+}
+
+#[test]
+fn a_walker_passes_a_stationary_customer_with_clearance() {
+    let app = test_app();
+    let nav = app.world().resource::<NavGrid>();
+    let mut pos = TilePos::new(7, 8, 0).center();
+    let other = pos + Vec3::X * 1.5;
+    let target = pos + Vec3::X * 4.0;
+    let crowd = crowd::Crowd::from_walkers([(1, other)].into_iter());
+    crowd.current.set(2);
+    let mut closest = f32::MAX;
+    for _ in 0..90 {
+        let delta = target - pos;
+        if delta.length() <= 0.12 {
+            break;
+        }
+        pos = crowd.advance(pos, delta.normalize(), 0.12, target, nav);
+        closest = closest.min(pos.distance(other));
+    }
+    assert!(closest >= 0.42, "closest approach {closest}");
+    assert!(pos.distance(target) <= 0.12);
+}

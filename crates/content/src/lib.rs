@@ -258,6 +258,23 @@ pub struct ModelMetas {
 }
 
 impl ModelMetas {
+    /// Customer service position for a placed object.
+    pub fn use_spot(&self, object: &PlacedObject) -> Pose {
+        self.object_socket(object, "use").unwrap_or_else(|| {
+            let facing = object.rotation.facing();
+            let size = object.size;
+            let reach = if object.rotation.is_sideways() {
+                size.w as f32
+            } else {
+                size.d as f32
+            } * 0.5
+                + 0.5;
+            let forward = Vec3::new(facing.x as f32, 0.0, facing.y as f32);
+            let pos = object.center() + forward * reach;
+            Pose::new(pos, yaw_towards(-forward))
+        })
+    }
+
     /// Loads the sidecar of every object definition.
     pub fn load(root: &Path, objects: &[ObjectDef]) -> Self {
         let mut metas = Self::default();
@@ -306,6 +323,36 @@ impl ModelMetas {
     pub fn object_socket(&self, object: &PlacedObject, socket: &str) -> Option<Pose> {
         let socket = self.get(&object.def)?.socket(socket)?;
         Some(Pose::of_object(object).socket(socket))
+    }
+
+    /// Where the worker stands at a staffed counter or cooker, or at an
+    /// `operated` object such as a Tinkering Bench. Models without a staff
+    /// socket use the tile immediately behind a counter or cooker; an
+    /// operated object is worked from its front, at its `use` socket or just
+    /// in front of it, facing it.
+    pub fn staff_pose(&self, object: &PlacedObject, def: &ObjectDef) -> Option<Pose> {
+        if def.operated && !def.has_tag("counter") && !def.has_tag("cooker") {
+            return Some(
+                self.object_socket(object, "staff")
+                    .or_else(|| self.object_socket(object, "use"))
+                    .unwrap_or_else(|| {
+                        let base = Pose::of_object(object);
+                        let reach = f32::from(def.footprint().d) * 0.5 + 0.5;
+                        Pose::new(
+                            base.pos + base.forward() * reach,
+                            base.yaw + std::f32::consts::PI,
+                        )
+                    }),
+            );
+        }
+        if !def.has_tag("counter") && !def.has_tag("cooker") {
+            return None;
+        }
+        Some(self.object_socket(object, "staff").unwrap_or_else(|| {
+            let base = Pose::of_object(object);
+            let reach = f32::from(def.footprint().d) * 0.5 + 0.5;
+            Pose::new(base.pos - base.forward() * reach, base.yaw)
+        }))
     }
 
     /// Every socket of a placed object whose name starts with `prefix`, such

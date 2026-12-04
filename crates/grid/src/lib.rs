@@ -235,6 +235,11 @@ impl Grid {
         !self.pending.is_empty()
     }
 
+    /// Chunks with edits awaiting the end-of-frame replication flush.
+    pub fn pending_chunks(&self) -> impl Iterator<Item = ChunkKey> + '_ {
+        self.pending.keys().copied()
+    }
+
     /// Takes the changes recorded since the last call, per chunk.
     pub fn take_pending(&mut self) -> HashMap<ChunkKey, Vec<TileChange>> {
         std::mem::take(&mut self.pending)

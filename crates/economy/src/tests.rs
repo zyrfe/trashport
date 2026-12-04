@@ -9,6 +9,7 @@ use protocol::site::Site;
 
 fn good(id: &str, kind: GoodKind, wholesale: i64, fair: i64, price: i64) -> GoodDef {
     GoodDef {
+        favorites: vec![],
         id: id.into(),
         name: id.into(),
         kind,
@@ -33,6 +34,7 @@ fn data() -> GameData {
         kind: default(),
         stocks,
         tags: Vec::new(),
+        operated: false,
         buildable: true,
     };
     let stock = |good: &str, capacity: u32| StockDef {
@@ -95,6 +97,7 @@ fn slot(units: u32, capacity: u32, price: i64) -> StockSlot {
         incoming: 0,
         due: None,
         cannot_afford: false,
+        next_good: None,
     }
 }
 
@@ -488,6 +491,40 @@ fn building_is_charged_refused_and_refunded() {
     );
     app.update();
     assert_eq!(balance(&app), Money::credits(80));
+}
+
+#[test]
+fn a_planned_wall_pays_toward_its_replacement_door() {
+    use protocol::build::{BuildCommand, WallId};
+    use protocol::coords::WallRun;
+
+    let mut app = app();
+    let root = content::find_assets_root().unwrap();
+    let data = content::load_game_data(&root).unwrap();
+    let panel = data.wall_id("corrugated").unwrap();
+    let panel_cost = data.wall(panel).unwrap().cost;
+    let door_cost = data.wall(WallId::DOORWAY).unwrap().cost;
+    app.world_mut().resource_mut::<GameData>().walls = data.walls;
+    app.insert_resource(build::Construction::Staffed);
+    let edge = TilePos::new(4, 5, 0).east_edge();
+    let run = WallRun::between(edge.start(), edge.end());
+    let place = |wall| BuildCommand::PlaceWalls { run, wall };
+    app.world_mut().resource_mut::<Wallet>().balance = Money::credits(door_cost - 1);
+    send(&mut app, place(panel));
+    app.update();
+    send(&mut app, place(WallId::DOORWAY));
+    app.update();
+    assert_eq!(app.world().resource::<build::Blueprints>().wall(edge).unwrap().0, panel);
+    assert_eq!(balance(&app), Money::credits(door_cost - 1 - panel_cost));
+
+    app.world_mut().resource_mut::<Wallet>().balance += Money::credits(1);
+    send(&mut app, place(WallId::DOORWAY));
+    app.update();
+    assert_eq!(app.world().resource::<build::Blueprints>().wall(edge).unwrap().0, WallId::DOORWAY);
+    assert_eq!(balance(&app), Money::ZERO);
+    send(&mut app, BuildCommand::RemoveWalls { run });
+    app.update();
+    assert_eq!(balance(&app), Money::credits(door_cost));
 }
 
 #[test]
@@ -1077,6 +1114,23 @@ fn sell_from_fridge(app: &mut App, tile: TilePos, buyer: Option<Entity>) {
 }
 
 #[test]
+fn only_a_completed_customer_purchase_announces_a_shop_sale() {
+    let mut app = rooms_app();
+    place(&mut app, "fridge", 1, 1);
+    tick(&mut app, tuning::DELIVERY_TICKS + 1);
+    let tile = TilePos::new(1, 1, 0);
+    sell_from_fridge(&mut app, tile, None);
+    sell_from_fridge(&mut app, tile, Some(Entity::PLACEHOLDER));
+    app.update();
+    let receipts: Vec<_> = app
+        .world_mut()
+        .resource_mut::<Messages<ShopSale>>()
+        .drain()
+        .collect();
+    assert_eq!(receipts, [ShopSale { at: tile }]);
+}
+
+#[test]
 fn designating_rooms_is_charged_and_refused_when_unaffordable() {
     let mut app = rooms_app();
     floor(&mut app, 0, 0, 9, 9);
@@ -1216,4 +1270,45 @@ fn staff_assigned_to_a_room_have_their_wages_attributed() {
     assert_eq!(wages, books.all_time.wages);
     assert_eq!(room_ledger(&app, other).all_time.wages, Money::ZERO);
     assert!(books.all_time.profit() < Money::ZERO, "staff and no sales");
+}
+
+#[test]
+fn changing_a_shelf_sells_through_paid_stock_then_orders_the_new_good() {
+    let mut app = app();
+    {
+        let mut data = app.world_mut().resource_mut::<GameData>();
+        data.objects[0].id = "drink_cabinet".into();
+        data.goods.push(good("tonic", GoodKind::Drink, 80, 220, 200));
+    }
+    place(&mut app, "drink_cabinet", 3, 3);
+    tick(&mut app, 1);
+    let object = TilePos::new(3, 3, 0);
+    assert!(fridge_stock(&mut app).slots[0].incoming > 0);
+    send(&mut app, EconomyCommand::SetShelfGood { object, slot: 0, good: "tonic".into() });
+    app.update();
+    tick(&mut app, tuning::DELIVERY_TICKS + 1);
+    let stock = fridge_stock(&mut app);
+    assert_eq!(stock.slots[0].good, "fizz");
+    assert_eq!(stock.slots[0].units, stock.slots[0].capacity);
+    assert_eq!(stock.slots[0].next_good.as_deref(), Some("tonic"));
+    let entity = app.world().resource::<ObjectIndex>().top_at(object).unwrap();
+    app.world_mut().get_mut::<Stock>(entity).unwrap().slots[0].units = 0;
+    tick(&mut app, 1);
+    let stock = fridge_stock(&mut app);
+    assert_eq!(stock.slots[0].good, "tonic");
+    assert_eq!(stock.slots[0].price, Money::hundredths(200));
+    assert_eq!(stock.slots[0].incoming, stock.slots[0].capacity);
+}
+
+#[test]
+fn favorite_goods_are_chosen_more_often_among_affordable_items() {
+    let mut data = data();
+    let mut stock = new_stock(&data.objects[0], &data, None).unwrap();
+    stock.slots.iter_mut().for_each(|s| { s.units = 1; s.price = Money::ZERO; });
+    data.goods.iter_mut().find(|g| g.id == "pop").unwrap().favorites.push("toad".into());
+    let picks = |species| (0..100).filter(|&i| choose_for_species(
+        &stock, &data, GoodKind::Drink, 1.0, i as f64 / 100.0, species,
+    ) == Choice::Buy(1)).count();
+    assert_eq!(picks("toad"), 75);
+    assert_eq!(picks("bruiser"), 50);
 }

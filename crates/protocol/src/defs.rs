@@ -97,6 +97,12 @@ pub struct ObjectDef {
     /// `decor`. Room types in `rooms.ron` require and reward objects by tag.
     #[serde(default)]
     pub tags: Vec<String>,
+    /// Whether it takes a staff member to work it, such as the Tinkering
+    /// Bench. A room of a type that needs staff needs one of its role for
+    /// each such object in it (`RoomStats::staff_needed`), and they work at
+    /// these objects.
+    #[serde(default)]
+    pub operated: bool,
     /// Whether players can place it. Scenery a scenario leaves lying
     /// about, such as rubble, is not in the build menu and is refused from
     /// players, but can still be bulldozed.
@@ -135,6 +141,19 @@ fn default_true() -> bool {
 }
 
 impl ObjectDef {
+    pub fn movable_equipment(&self) -> bool {
+        self.buildable && self.layer == ObjectLayer::Standard
+            && !matches!(self.kind, ObjectKind::Stairs | ObjectKind::LandingPad)
+    }
+
+    pub fn cabinet_kind(&self) -> Option<crate::economy::GoodKind> {
+        match self.id.as_str() {
+            "food_cabinet" => Some(crate::economy::GoodKind::Food),
+            "drink_cabinet" => Some(crate::economy::GoodKind::Drink),
+            _ => None,
+        }
+    }
+
     pub fn model_id(&self) -> &str {
         self.model.as_deref().unwrap_or(&self.id)
     }

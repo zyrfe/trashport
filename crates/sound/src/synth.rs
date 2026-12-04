@@ -2,8 +2,54 @@
 use bevy::audio::AudioSource;
 use std::f32::consts::TAU;
 
+pub const CASH_REGISTER: usize = 10;
+pub const PUMP_BELL: usize = 11;
+pub const CLIP_COUNT: usize = PUMP_BELL + 1;
+
+pub fn duration(kind: usize) -> f32 {
+    match kind {
+        CASH_REGISTER => 0.85,
+        PUMP_BELL => 0.65,
+        7..=9 => 0.18,
+        _ => 4.0,
+    }
+}
+
+// A short attack and independently decaying partials give struck metal its ring.
+fn ring(t: f32, hz: f32, decay: f32) -> f32 {
+    if t < 0.0 {
+        return 0.0;
+    }
+    let phase = TAU * hz * t;
+    let mode = |ratio: f32, damping: f32| (phase * ratio).sin() * (-t * damping).exp();
+    (t / 0.002).min(1.0)
+        * (0.61 * mode(1.0, decay)
+            + 0.23 * mode(2.71, decay * 1.6)
+            + 0.12 * mode(4.16, decay * 2.8))
+}
+
+fn register(t: f32, noise: f32) -> f32 {
+    // Drawer latch, a brief mechanical ratchet, then a bright sprung bell and loose coins.
+    let latch = (0.49 * noise + 0.29 * (TAU * 190.0 * t).sin()) * (-62.0 * t).exp();
+    let ratchet = if t < 0.12 {
+        0.27 * noise * (-105.0 * (t % 0.027)).exp() * (1.0 - t / 0.12)
+    } else {
+        0.0
+    };
+    latch
+        + ratchet
+        + 0.39 * ring(t - 0.124, 1318.5, 8.0)
+        + 0.56 * ring(t - 0.182, 1760.0, 6.8)
+        + 0.14 * ring(t - 0.278, 2390.0, 26.0)
+}
+
+fn pump_bell(t: f32, noise: f32) -> f32 {
+    // One clapper strike on a service-station bell. The meter supplies the rhythm.
+    0.70 * ring(t, 803.0, 6.7) + 0.16 * ring(t, 808.0, 8.2) + 0.18 * noise * (-150.0 * t).exp()
+}
+
 pub fn source(kind: usize) -> AudioSource {
-    let duration = if kind >= 7 { 0.18 } else { 4.0 };
+    let duration = duration(kind);
     let count = (duration * 22050.0) as usize;
     let mut samples = Vec::with_capacity(count);
     let mut seed = 7919u32 + kind as u32;
@@ -27,6 +73,8 @@ pub fn source(kind: usize) -> AudioSource {
                 let hz = [330.0, 440.0, 550.0, 440.0, 660.0, 550.0, 440.0, 330.0][beat % 8];
                 0.17 * tone(hz) * (-18.0 * (t % 0.25)).exp()
             }
+            CASH_REGISTER => register(t, noise),
+            PUMP_BELL => pump_bell(t, noise),
             _ => {
                 // shoe thud and grit, three distinct takes
                 let pitch = 115.0 + (kind - 7) as f32 * 29.0;
@@ -65,7 +113,7 @@ mod tests {
     use bevy::audio::Decodable;
     #[test]
     fn every_clip_is_valid_bounded_pcm() {
-        for kind in 0..10 {
+        for kind in 0..CLIP_COUNT {
             let clip = source(kind);
             assert!(clip.decoder().next().is_some());
             let b = &clip.bytes;

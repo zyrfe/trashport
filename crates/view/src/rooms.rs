@@ -400,3 +400,51 @@ mod tests {
         assert_eq!(at, Vec3::new(12.0, level_floor_y(1), 5.5));
     }
 }
+
+/// Each entrance has its own sign, including when the player moves a door.
+pub(crate) fn restroom_signs(
+    mut commands: Commands,
+    rooms: Query<(Entity, &Room, &protocol::rooms::RoomEntrances, &protocol::rooms::RoomStats,
+                  Has<protocol::rooms::RestroomOccupied>)>,
+    mut signs: Local<HashMap<(Entity, usize), Entity>>,
+    mut widgets: Query<(&mut Text, &mut BackgroundColor, &mut crate::labels::AnchorPoint)>,
+) {
+    signs.retain(|&(entity, index), sign| {
+        let exists = rooms.get(entity).is_ok_and(|(_, room, entrances, _, _)| {
+            room.kind == "restroom" && index < entrances.0.len()
+        });
+        if !exists { commands.entity(*sign).despawn(); }
+        exists
+    });
+    for (entity, room, entrances, stats, occupied) in &rooms {
+        if room.kind != "restroom" { continue; }
+        let mut caption = String::from(if occupied { "Occupied" } else { "Empty" });
+        let tentacles = stats.count("tentacle_washer");
+        let scrubbers = stats.count("head_scrubber");
+        for (present, glyph) in [
+            (stats.count("toilet") > 0, "🚽"),
+            (stats.count("sink") > tentacles.saturating_add(scrubbers), "🚰"),
+            (tentacles > 0, "🐙"),
+            (scrubbers > 0, "🧽"),
+        ] {
+            if present { caption.push(' '); caption.push_str(glyph); }
+        }
+        let color = if occupied { Color::srgb(0.48, 0.16, 0.10) } else { Color::srgb(0.10, 0.34, 0.22) };
+        for (i, entrance) in entrances.0.iter().enumerate() {
+            let at = entrance.center();
+            let sign = signs.entry((entity, i)).or_insert_with(|| commands.spawn((
+                Text::new(caption.clone()), font(13.5, 700), TextColor(Color::WHITE),
+                BackgroundColor(color),
+                Node { position_type: PositionType::Absolute, padding: UiRect::axes(px(6), px(2)),
+                       border_radius: BorderRadius::all(px(5)), ..default() },
+                WorldAnchor { target: entity, height: protocol::coords::WALL_HEIGHT + 0.18 },
+                crate::labels::AnchorPoint(at), GlobalZIndex(-13), Pickable::IGNORE,
+            )).id());
+            if let Ok((mut text, mut background, mut point)) = widgets.get_mut(*sign) {
+                if text.0 != caption { text.0.clone_from(&caption); }
+                background.set_if_neq(BackgroundColor(color));
+                if point.0 != at { point.0 = at; }
+            }
+        }
+    }
+}

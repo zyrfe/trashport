@@ -797,7 +797,7 @@ fn every_type_says_what_it_is_missing_and_recovers() {
         [
             "Missing a counter",
             "Missing a cooker",
-            "Missing a table",
+            "1 of 2 tables placed",
             "No cook assigned"
         ]
     );
@@ -1081,6 +1081,40 @@ fn staff_and_quality_inputs_feed_the_room() {
     assert_eq!(after.total as i32, before.total as i32 - 15);
 }
 
+#[test]
+fn a_room_needs_one_of_its_staff_for_each_operated_object() {
+    let mut port = Port::new();
+    let id = port.designate(rect(10, 10, 13, 12), "workshop");
+    port.place("research_bench", 10, 10, 0);
+    assert_eq!(port.record(id).stats().staff_needed, 1);
+    assert_eq!(port.messages(id), ["No researcher assigned"]);
+
+    port.place("research_bench", 12, 10, 0);
+    assert_eq!(port.record(id).stats().staff_needed, 2);
+    assert_eq!(
+        port.problems(id),
+        [RoomProblem::NoStaff {
+            role: "researcher".into(),
+            have: 0,
+            need: 2
+        }]
+    );
+    port.staff(id, 1);
+    assert_eq!(port.messages(id), ["Needs one more researcher"]);
+    port.staff(id, 2);
+    assert!(port.record(id).is_working());
+
+    // Taking a bench away takes its researcher's place with it.
+    port.unplace(12, 10);
+    assert_eq!(port.record(id).stats().staff_needed, 1);
+    assert!(port.record(id).is_working());
+
+    // A type's own count is the least it needs: a snack bar has nothing
+    // operated and still needs its clerk.
+    let bar = port.designate(rect(20, 10, 22, 12), "snack_bar");
+    assert_eq!(port.record(bar).stats().staff_needed, 1);
+}
+
 // ---------------------------------------------------------------------------
 // Statistics and queries
 
@@ -1218,6 +1252,9 @@ fn change_messages_follow_a_room_through_its_life() {
     });
     let id = port.map().at(TilePos::new(10, 10, 0)).unwrap();
     assert_eq!(port.changes(), [(id, RoomChange::Created)]);
+    // Its researcher first, so the bench is all it is missing.
+    port.staff(id, 1);
+    port.changes();
     port.place("research_bench", 10, 10, 0);
     assert_eq!(
         port.changes(),
@@ -1602,7 +1639,7 @@ fn room_types_name_real_staff_roles_and_how_messy_they_get() {
 /// it along the shared edge. Returns (diner, kitchen).
 fn diner_and_kitchen(port: &mut Port) -> (RoomId, RoomId) {
     let diner = port.designate(rect(10, 10, 14, 14), "diner");
-    port.place("service_counter", 10, 10, 0);
+    port.place("service_counter", 10, 11, 0);
     port.place("table_set", 10, 12, 0);
     port.place("table_set", 13, 12, 0);
     let kitchen = port.designate(rect(10, 7, 13, 9), "kitchen");

@@ -20,6 +20,8 @@ struct SavedBlueprint {
     entity: Entity,
     blueprint: Blueprint,
     job: Option<BlueprintJob>,
+    #[serde(default)]
+    order: protocol::build::BuildOrder,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -37,6 +39,7 @@ impl Section for ConstructionSection {
             .filter_map(|entity| {
                 Some(SavedBlueprint {
                     entity,
+                    order: world.get::<protocol::build::BuildOrder>(entity).copied().unwrap_or_default(),
                     blueprint: world.get::<Blueprint>(entity)?.clone(),
                     job: world.get::<BlueprintJob>(entity).copied(),
                 })
@@ -51,7 +54,7 @@ impl Section for ConstructionSection {
             let Ok(mut entity) = world.get_entity_mut(saved.entity) else {
                 return Err("a blueprint's entity is missing".into());
             };
-            entity.insert((saved.blueprint, Replicated));
+            entity.insert((saved.blueprint, saved.order, Replicated));
             if let Some(job) = saved.job {
                 entity.insert(job);
             }
@@ -77,7 +80,7 @@ impl Section for ConstructionSection {
             };
             for (entity, blueprint) in query.iter(world) {
                 match &blueprint.work {
-                    BlueprintWork::Object { object, .. } | BlueprintWork::Demolish { object } => {
+                    BlueprintWork::MoveObject { object, .. } | BlueprintWork::Object { object, .. } | BlueprintWork::Demolish { object } => {
                         if data.object(&object.def).is_none() {
                             gone.push((entity, object.def.clone()));
                         }
@@ -97,6 +100,22 @@ impl Section for ConstructionSection {
                                     },
                                 )),
                                 None => gone.push((entity, format!("floor number {}", floor.0))),
+                            }
+                        }
+                    }
+                    BlueprintWork::MoveDoor { from, to, door, replacement } => {
+                        if let Some(table) = &walls {
+                            let original = (*door, *replacement);
+                            match (table[door.0 as usize], table[replacement.0 as usize]) {
+                                (Some(d), Some(r)) if original != (WallId(d), WallId(r)) => {
+                                    moved.push((entity, Blueprint {
+                                        work: BlueprintWork::MoveDoor {
+                                            from: *from, to: *to, door: WallId(d), replacement: WallId(r),
+                                        }, ..blueprint.clone()
+                                    }));
+                                }
+                                (Some(_), Some(_)) => {}
+                                _ => gone.push((entity, "doorway move".into())),
                             }
                         }
                     }

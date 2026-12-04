@@ -24,6 +24,8 @@ fn app() -> App {
         .init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<ActiveTool>()
         .init_resource::<Selection>()
+        .init_resource::<queue_tool::Stroke>()
+        .add_message::<protocol::peons::QueuePaint>()
         .init_resource::<Gesture>()
         .init_resource::<Preview>()
         .init_resource::<RoomMap>()
@@ -41,11 +43,12 @@ fn app() -> App {
                 room_tool::default_room_kind,
                 tool_hotkeys,
                 update_gesture,
+                queue_tool::paint,
                 room_tool::update_room_gesture,
                 room_tool::send_pending_rooms,
                 selection::click_to_select,
                 selection::drop_stale_selection,
-                validate_preview,
+                (validate_preview, confirm_move).chain(),
             )
                 .chain(),
         );
@@ -159,6 +162,47 @@ fn a_room_door_click_replaces_the_wall_under_the_cursor() {
 }
 
 #[test]
+fn room_door_tool_targets_the_face_of_a_ghost_wall() {
+    let mut app = app();
+    room_tool(&mut app, "restroom");
+    app.world_mut().resource_mut::<RoomTool>().mode = RoomMode::Door;
+    let edge = TilePos::new(31, 32, 0).south_edge();
+    let entity = app.world_mut().spawn_empty().id();
+    let work = protocol::build::BlueprintWork::Wall { edge, wall: WallId(1) };
+    app.world_mut().resource_mut::<Blueprints>().insert(entity, work, 40);
+    let at = (30.2, 31.7);
+    frame(&mut app, at.0, at.1, Mouse::Press);
+    let preview = app.world().resource::<Preview>();
+    assert!(matches!(&preview.result, Some(Ok(_))));
+    assert_eq!(frame(&mut app, at.0, at.1, Mouse::Release), [BuildCommand::PlaceWalls {
+        run: WallRun::between(edge.start(), edge.end()),
+        wall: WallId::DOORWAY,
+    }]);
+}
+
+#[test]
+fn choosing_a_room_door_waits_for_a_type_then_places_that_type() {
+    let mut app = app();
+    room_tool(&mut app, "restroom");
+    app.world_mut().resource_mut::<RoomTool>().mode = RoomMode::ChooseDoor;
+    let at = (10.96, 10.4);
+    let (build, rooms) = drag(&mut app, at, at);
+    assert!(build.is_empty() && rooms.is_empty());
+
+    let data = app.world().resource::<GameData>();
+    let frame = data.wall_ids().find(|&id| data.wall(id).unwrap().id == "open_doorframe").unwrap();
+    {
+        let mut tool = app.world_mut().resource_mut::<RoomTool>();
+        tool.door = frame;
+        tool.mode = RoomMode::Door;
+    }
+    let (build, rooms) = drag(&mut app, at, at);
+    assert!(rooms.is_empty());
+    apply_click(&mut app, &build);
+    assert_eq!(app.world().resource::<Grid>().wall(TilePos::new(10, 10, 0).east_edge()), frame);
+}
+
+#[test]
 fn a_door_from_the_wall_palette_snaps_to_an_empty_grid_edge() {
     let mut app = app();
     select(&mut app, Tool::Wall);
@@ -167,6 +211,25 @@ fn a_door_from_the_wall_palette_snaps_to_an_empty_grid_edge() {
     apply_click(&mut app, &sent);
     let edge = TilePos::new(10, 10, 0).east_edge();
     assert_eq!(app.world().resource::<Grid>().wall(edge), WallId::DOORWAY);
+}
+
+#[test]
+fn door_tool_drags_a_single_hatch_and_removes_it_with_a_modifier() {
+    let mut app = app();
+    select(&mut app, Tool::Wall);
+    app.world_mut().resource_mut::<ActiveTool>().wall = WallId::DOORWAY;
+    let from = TilePos::new(10, 10, 0).east_edge();
+    let to = TilePos::new(15, 14, 0).south_edge();
+    app.world_mut().resource_mut::<Grid>().set_wall(from, WallId::DOORWAY);
+    let (sent, _) = drag(&mut app, (10.96, 10.4), (15.5, 14.96));
+    assert_eq!(sent, [BuildCommand::MoveDoor { from, to }]);
+    apply_click(&mut app, &sent);
+    assert_eq!(app.world().resource::<Grid>().wall(from), WallId::NONE);
+    assert_eq!(app.world().resource::<Grid>().wall(to), WallId::DOORWAY);
+    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::ControlLeft);
+    let (sent, _) = drag(&mut app, (15.5, 14.96), (15.5, 14.96));
+    apply_click(&mut app, &sent);
+    assert_eq!(app.world().resource::<Grid>().wall(to), WallId::NONE);
 }
 
 #[test]
@@ -212,7 +275,7 @@ fn right_click(app: &mut App) {
 }
 
 #[test]
-fn a_right_click_puts_the_held_object_away_like_esc() {
+fn a_right_click_puts_the_held_object_away_but_keeps_the_object_list() {
     let mut app = app();
     let cabinet = spawn_box(&mut app, 32, 30, view::PickKind::Object, 2.0);
     select(&mut app, Tool::Object);
@@ -224,7 +287,10 @@ fn a_right_click_puts_the_held_object_away_like_esc() {
 
     right_click(&mut app);
     assert!(frame(&mut app, 30.5, 30.5, Mouse::Hold).is_empty());
-    assert_eq!(app.world().resource::<ActiveTool>().tool, Tool::Select);
+    assert_eq!(app.world().resource::<ActiveTool>().tool, Tool::Object);
+    assert!(app.world().resource::<ActiveTool>().object.is_none());
+    right_click(&mut app);
+    assert_eq!(app.world().resource::<ActiveTool>().tool, Tool::Object);
     assert!(app.world().resource::<Preview>().command.is_none());
     assert!(frame(&mut app, 32.5, 30.5, Mouse::Press).is_empty());
     assert_eq!(selected(&app), Some(cabinet));
@@ -245,15 +311,15 @@ fn a_right_click_drops_a_drag_before_the_tool() {
 }
 
 #[test]
-fn a_right_click_closes_the_selection_first_then_the_tool() {
+fn a_right_click_preserves_the_selection_and_cancels_the_tool() {
     let mut app = app();
     let cabinet = spawn_box(&mut app, 40, 40, view::PickKind::Object, 2.0);
     frame(&mut app, 40.5, 40.5, Mouse::Press);
     frame(&mut app, 40.5, 40.5, Mouse::Release);
     assert_eq!(selected(&app), Some(cabinet));
     right_click(&mut app);
-    assert_eq!(selected(&app), None);
-    select(&mut app, Tool::Wall);
+    assert_eq!(selected(&app), Some(cabinet));
+    select(&mut app, Tool::Bulldoze);
     right_click(&mut app);
     assert_eq!(app.world().resource::<ActiveTool>().tool, Tool::Select);
 }
@@ -880,4 +946,171 @@ fn the_room_ghost_draws_the_dragged_tiles() {
     let (visibility, mesh) = ghosts.single(app.world()).unwrap();
     assert_eq!(*visibility, Visibility::Visible);
     assert!(mesh.is_some());
+}
+
+#[test]
+fn bulldoze_picks_equipment_blueprint_instead_of_floor_behind_it() {
+    use protocol::build::{Blueprint, BlueprintWork, PlacedObject};
+    let mut app = app();
+    select(&mut app, Tool::Bulldoze);
+    let origin = TilePos::new(31, 31, 0);
+    let entity = spawn_box(&mut app, 31, 31, view::PickKind::Object, 2.0);
+    let object = PlacedObject {
+        def: "drink_cabinet".into(), origin, rotation: Rotation::default(),
+        size: protocol::defs::Footprint::new(1, 1),
+        layer: protocol::defs::ObjectLayer::Standard, owner: None,
+    };
+    // A built ground-layer item must survive cancellation of equipment on it.
+    let ground_entity = app.world_mut().spawn_empty().id();
+    let mut ground = object.clone();
+    ground.layer = protocol::defs::ObjectLayer::Ground;
+    app.world_mut().resource_mut::<ObjectIndex>().insert(ground_entity, ground);
+    let work = BlueprintWork::Object { object, cut: vec![] };
+    app.world_mut().entity_mut(entity).insert((
+        Blueprint { work: work.clone(), cost: 100, owner: None }, Visibility::Visible,
+    ));
+    app.world_mut().resource_mut::<Blueprints>().insert(entity, work, 100);
+    // The projected ground point is behind the visible blueprint.
+    frame(&mut app, 30.3, 30.5, Mouse::Press);
+    let preview = app.world().resource::<Preview>();
+    assert_eq!(preview.command, Some(BuildCommand::RemoveObject { tile: origin }));
+    let plan = preview.result.as_ref().unwrap().as_ref().unwrap();
+    assert!(matches!(plan.changes.as_slice(), [build::BuildChange::CancelBlueprint { .. }]));
+    let sent = frame(&mut app, 30.3, 30.5, Mouse::Release);
+    assert_eq!(sent, [BuildCommand::RemoveObject { tile: origin }]);
+}
+
+#[test]
+fn six_selects_queue_and_x_selects_bulldoze() {
+    let mut app = app();
+    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Digit6);
+    app.update();
+    assert_eq!(app.world().resource::<ActiveTool>().tool, Tool::Queue);
+    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyX);
+    app.update();
+    assert_eq!(app.world().resource::<ActiveTool>().tool, Tool::Bulldoze);
+    assert_eq!(Tool::Bulldoze.key_label(), "X");
+}
+
+#[test]
+fn escape_can_close_the_object_list_after_right_click_cancels_placement() {
+    let mut app = app();
+    select(&mut app, Tool::Object);
+    right_click(&mut app);
+    assert_eq!(app.world().resource::<ActiveTool>().tool, Tool::Object);
+    assert!(app.world().resource::<ActiveTool>().object.is_none());
+    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Escape);
+    app.update();
+    assert_eq!(app.world().resource::<ActiveTool>().tool, Tool::Select);
+}
+
+#[test]
+fn right_click_cancels_an_active_bulldoze_drag_and_leaves_nothing_to_release() {
+    let mut app = app();
+    select(&mut app, Tool::Bulldoze);
+    frame(&mut app, 10.5, 10.5, Mouse::Press);
+    right_click(&mut app);
+    assert_eq!(app.world().resource::<ActiveTool>().tool, Tool::Select);
+    assert_eq!(*app.world().resource::<Gesture>(), Gesture::Idle);
+    assert!(frame(&mut app, 10.5, 10.5, Mouse::Release).is_empty());
+}
+
+#[test]
+fn noodle_counter_ghost_marks_the_working_side_and_refuses_a_wall_behind_it() {
+    let mut app = app();
+    let root = content::find_assets_root().unwrap();
+    let metas = ModelMetas::load(&root, &app.world().resource::<GameData>().objects);
+    app.insert_resource(metas);
+    select(&mut app, Tool::Object);
+    app.world_mut().resource_mut::<ActiveTool>().object = Some("noodle_counter".into());
+    app.world_mut().resource_mut::<Grid>().set_wall(TilePos::new(30, 30, 0).north_edge(), WallId(1));
+    frame(&mut app, 30.5, 30.5, Mouse::Hold);
+    let preview = app.world().resource::<Preview>();
+    let spot = preview.staff_spot.unwrap();
+    assert!((spot.pos.x - 31.0).abs() < 0.001 && (spot.pos.z - 29.7).abs() < 0.001);
+    assert_eq!(preview.result, Some(Err(BuildRejection::WallBlocksStaffPosition)));
+
+    app.world_mut().resource_mut::<ActiveTool>().rotation = Rotation::quarter_turns(2);
+    frame(&mut app, 30.5, 30.5, Mouse::Hold);
+    let preview = app.world().resource::<Preview>();
+    assert!((preview.staff_spot.unwrap().pos.z - 31.3).abs() < 0.001);
+    assert!(preview.result.as_ref().unwrap().is_ok());
+
+    app.world_mut().resource_mut::<ActiveTool>().object = Some("food_cabinet".into());
+    frame(&mut app, 30.5, 30.5, Mouse::Hold);
+    assert!(app.world().resource::<Preview>().staff_spot.is_none());
+}
+
+#[test]
+fn move_ghost_waits_for_a_valid_destination_and_right_click_keeps_the_inspector() {
+    let mut app = app();
+    let tile = TilePos::new(30, 30, 0);
+    let source = PlacedObject::new(
+        app.world()
+            .resource::<GameData>()
+            .object("noodle_counter")
+            .unwrap(),
+        tile,
+        Rotation::default(),
+        None,
+    );
+    let entity = app.world_mut().spawn(source.clone()).id();
+    app.world_mut()
+        .resource_mut::<ObjectIndex>()
+        .insert(entity, source.clone());
+    app.world_mut().resource_mut::<Selection>().entity = Some(entity);
+    select(&mut app, Tool::Move(entity));
+    assert!(frame(&mut app, 30.5, 30.5, Mouse::Press).is_empty());
+    assert_eq!(
+        app.world().resource::<Preview>().result,
+        Some(Err(BuildRejection::NothingToChange))
+    );
+    right_click(&mut app);
+    assert_eq!(app.world().resource::<ActiveTool>().tool, Tool::Select);
+    assert_eq!(app.world().resource::<Selection>().entity, Some(entity));
+    frame(&mut app, 31.5, 32.5, Mouse::Release);
+    select(&mut app, Tool::Move(entity));
+    let commands = frame(&mut app, 31.5, 32.5, Mouse::Press);
+    assert_eq!(
+        commands,
+        [BuildCommand::MoveObject {
+            source,
+            origin: TilePos::new(31, 32, 0),
+            rotation: Rotation::default()
+        }]
+    );
+    assert_eq!(app.world().resource::<ActiveTool>().tool, Tool::Select);
+}
+
+#[test]
+fn paint_a_bent_queue_backtrack_and_erase() {
+    use protocol::peons::QueuePaint;
+    let mut app = app();
+    select(&mut app, Tool::Queue);
+    let tile = |x, z| TilePos::new(x, z, 0);
+    let commands = |app: &mut App| {
+        app.world_mut()
+            .resource_mut::<Messages<QueuePaint>>()
+            .drain()
+            .collect::<Vec<_>>()
+    };
+    frame(&mut app, 10.5, 10.5, Mouse::Press);
+    frame(&mut app, 12.5, 10.5, Mouse::Hold);
+    frame(&mut app, 11.5, 10.5, Mouse::Hold);
+    frame(&mut app, 11.5, 12.5, Mouse::Release);
+    let path = vec![tile(10, 10), tile(11, 10), tile(11, 11), tile(11, 12)];
+    assert_eq!(commands(&mut app), [QueuePaint::Paint(path)]);
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::SuperLeft);
+    frame(&mut app, 11.5, 12.5, Mouse::Press);
+    assert_eq!(commands(&mut app), [QueuePaint::Erase(tile(11, 12))]);
+    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().release(KeyCode::SuperLeft);
+    frame(&mut app, 11.5, 12.5, Mouse::Release);
+    frame(&mut app, 10.5, 10.5, Mouse::Press);
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::Escape);
+    frame(&mut app, 12.5, 10.5, Mouse::Release);
+    assert!(commands(&mut app).is_empty());
 }

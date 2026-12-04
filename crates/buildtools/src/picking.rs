@@ -1,12 +1,14 @@
 //! Pick the first piece of construction the cursor hits on the active level.
 
 use bevy::{ecs::system::SystemParam, prelude::*};
-use build::{ObjectIndex, Target};
+use build::{Blueprints, ObjectIndex, Target};
 use camera::CursorOnPlane;
 use grid::{Grid, Layer};
-use protocol::build::{BuildCommand, PlacedObject};
+use protocol::build::{Blueprint, BlueprintWork, BuildCommand, PlacedObject};
+use protocol::defs::{GameData, ObjectLayer};
 use protocol::coords::{
-    CHUNK_SIZE, Edge, EdgeAxis, Level, TilePos, TileRect, WALL_THICKNESS, WallRun, level_floor_y,
+    CHUNK_SIZE, Edge, EdgeAxis, Level, TilePos, TileRect, WALL_HEIGHT, WALL_THICKNESS, WallRun,
+    level_floor_y,
 };
 use view::{Pickable3d, WallDisplay, picking::ray_box};
 
@@ -19,22 +21,40 @@ pub(super) struct ConstructionPicker<'w, 's> {
         's,
         (
             Entity,
-            &'static PlacedObject,
+            Option<&'static PlacedObject>,
+            Option<&'static Blueprint>,
             &'static Transform,
             &'static Pickable3d,
             &'static Visibility,
         ),
     >,
-    index: Res<'w, ObjectIndex>,
+    pub(super) index: Res<'w, ObjectIndex>,
+    plans: Res<'w, Blueprints>,
     grid: Res<'w, Grid>,
     walls: Res<'w, WallDisplay>,
 }
 
 impl ConstructionPicker<'_, '_> {
+    pub(super) fn movable_door(&self, edge: Edge, data: &GameData) -> bool {
+        self.plans.wall(edge).is_none() && data.wall_passable(self.grid.wall(edge))
+    }
+
     /// An existing wall face takes precedence over the grid edge beneath the cursor.
     pub(super) fn door_edge(&self, cursor: &CursorOnPlane) -> Option<Edge> {
-        if let Some((_, edge)) = self.wall_at_cursor(cursor) {
-            return Some(edge);
+        if let Some(ray) = cursor.ray {
+            let planned = self.plans.iter().filter_map(|(_, work)| match *work {
+                BlueprintWork::Wall { edge, wall } if edge.level == cursor.level && !wall.is_none() => {
+                    edge_hit(edge, WALL_HEIGHT, ray)
+                }
+                _ => None,
+            });
+            if let Some((_, edge)) = self.wall_at_cursor(cursor)
+                .into_iter()
+                .chain(planned)
+                .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
+            {
+                return Some(edge);
+            }
         }
         let point = cursor.point?;
         TilePos::from_world(point, cursor.level)
@@ -89,7 +109,7 @@ impl ConstructionPicker<'_, '_> {
         let Target::Tile(tile) = target else {
             return None;
         };
-        Some(if self.index.top_at(tile).is_some() {
+        Some(if top_object(&self.index, &self.plans, tile).is_some() {
             BuildCommand::RemoveObject { tile }
         } else {
             BuildCommand::RemoveFloor {
@@ -103,6 +123,10 @@ impl ConstructionPicker<'_, '_> {
             let object = self
                 .objects
                 .iter()
+                .filter_map(|(entity, object, blueprint, transform, bounds, visibility)| {
+                    let object = object.or_else(|| blueprint?.work.planned_object())?;
+                    Some((entity, object, transform, bounds, visibility))
+                })
                 .filter(|(_, object, _, _, visibility)| {
                     object.origin.level == cursor.level && **visibility != Visibility::Hidden
                 })
@@ -121,7 +145,7 @@ impl ConstructionPicker<'_, '_> {
                 let hit = TilePos::from_world(ray.get_point(distance), cursor.level);
                 return std::iter::once(hit)
                     .chain(object.tiles())
-                    .find(|&tile| self.index.top_at(tile) == Some(entity))
+                    .find(|&tile| top_object(&self.index, &self.plans, tile) == Some(entity))
                     .map(Target::Tile);
             }
         }
@@ -145,7 +169,6 @@ pub(super) fn aligned_run(start: Edge, end: Edge) -> Option<WallRun> {
 fn wall_hit(grid: &Grid, level: Level, height: f32, ray: Ray3d) -> Option<(f32, Edge)> {
     let half = WALL_THICKNESS * 0.5;
     let margin = Vec3::new(half, 0.0, half);
-    let up = Vec3::Y * height;
     let mut nearest: Option<(f32, Edge)> = None;
     for (key, chunk) in grid.chunks().filter(|(key, _)| key.level == level) {
         let tile = key.origin();
@@ -160,20 +183,37 @@ fn wall_hit(grid: &Grid, level: Level, height: f32, ray: Ray3d) -> Option<(f32, 
                     continue;
                 }
                 let tile = key.tile(index);
-                let (edge, thickness) = if layer == Layer::WallNorth {
-                    (tile.north_edge(), Vec3::Z * half)
+                let edge = if layer == Layer::WallNorth {
+                    tile.north_edge()
                 } else {
-                    (tile.west_edge(), Vec3::X * half)
+                    tile.west_edge()
                 };
-                let min = edge.start().world() - thickness;
-                let max = edge.end().world() + thickness + up;
-                if let Some(distance) = ray_box(ray.origin, *ray.direction, min, max)
-                    && nearest.is_none_or(|best| (distance, edge) < best)
+                if let Some(hit) = edge_hit(edge, height, ray)
+                    && nearest.is_none_or(|best| hit < best)
                 {
-                    nearest = Some((distance, edge));
+                    nearest = Some(hit);
                 }
             }
         }
     }
     nearest
+}
+
+fn edge_hit(edge: Edge, height: f32, ray: Ray3d) -> Option<(f32, Edge)> {
+    let thickness = match edge.axis {
+        EdgeAxis::X => Vec3::Z,
+        EdgeAxis::Z => Vec3::X,
+    } * (WALL_THICKNESS * 0.5);
+    let min = edge.start().world() - thickness;
+    let max = edge.end().world() + thickness + Vec3::Y * height;
+    ray_box(ray.origin, *ray.direction, min, max).map(|distance| (distance, edge))
+}
+
+/// Match the server's planned/standing and equipment/ground-layer precedence.
+pub(super) fn top_object(index: &ObjectIndex, plans: &Blueprints, tile: TilePos) -> Option<Entity> {
+    [ObjectLayer::Standard, ObjectLayer::Ground].into_iter().find_map(|layer| {
+        plans.objects().at(tile, layer).or_else(|| index.at(tile, layer).filter(|&entity| {
+            index.get(entity).is_none_or(|object| plans.demolition_of(object).is_none())
+        }))
+    })
 }

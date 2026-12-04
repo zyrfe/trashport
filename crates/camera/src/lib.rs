@@ -2,7 +2,8 @@
 //!
 //! The camera circles a focus point on the floor of the selected level.
 //! WASD, the screen edges or a right-button drag pan the focus; Q/E or a
-//! middle-button drag orbit; the wheel zooms. Page Up and Page Down change
+//! middle-button drag orbit. Vertical scroll zooms, Shift-scroll or Shift + Up/Down
+//! tilts, and horizontal scroll on macOS orbits. Page Up and Page Down change
 //! the selected level. Everything moves smoothly towards its target.
 //!
 //! Entities drawn on a level carry [`LevelMember`]; levels above the
@@ -414,6 +415,24 @@ fn orbit_input(
     // Typing into a text field: no keyboard camera moves.
     let empty = ButtonInput::<KeyCode>::default();
     let keys = if captured.0 { &empty } else { &*keys };
+    let tilt = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+    // A Magic Mouse swipe can report movement on both axes. Use the dominant
+    // axis so a sideways swipe orbits at a steady distance.
+    let sideways = cfg!(target_os = "macos") && scroll.delta.x.abs() > scroll.delta.y.abs();
+    let delta = if sideways {
+        scroll.delta.x
+    } else {
+        scroll.delta.y
+    };
+    let wheel_lines = if over_ui.0 {
+        0.0
+    } else {
+        match scroll.unit {
+            MouseScrollUnit::Line => delta,
+            MouseScrollUnit::Pixel => delta / 40.0,
+        }
+        .clamp(-5.0, 5.0)
+    };
     // Defer panning through the first few logical pixels so a click is steady.
     // Read moves in order: a drag can return to its starting point before release.
     let mut pan_delta = Vec2::ZERO;
@@ -463,10 +482,12 @@ fn orbit_input(
 
         // Keyboard and edge pan.
         let mut pan = Vec2::ZERO;
-        if keys.any_pressed([KeyCode::KeyW, KeyCode::ArrowUp]) {
+        let vertical_arrow =
+            i8::from(keys.pressed(KeyCode::ArrowUp)) - i8::from(keys.pressed(KeyCode::ArrowDown));
+        if keys.pressed(KeyCode::KeyW) || (!tilt && keys.pressed(KeyCode::ArrowUp)) {
             pan.y += 1.0;
         }
-        if keys.any_pressed([KeyCode::KeyS, KeyCode::ArrowDown]) {
+        if keys.pressed(KeyCode::KeyS) || (!tilt && keys.pressed(KeyCode::ArrowDown)) {
             pan.y -= 1.0;
         }
         if keys.any_pressed([KeyCode::KeyD, KeyCode::ArrowRight]) {
@@ -502,9 +523,10 @@ fn orbit_input(
 
         // Any input of the player's own stops automatic framing.
         if keys.any_pressed([KeyCode::KeyQ, KeyCode::KeyE])
+            || (tilt && vertical_arrow != 0)
             || *drag == CameraDrag::Orbit
             || pan_delta != Vec2::ZERO
-            || (!over_ui.0 && scroll.delta.y != 0.0)
+            || wheel_lines != 0.0
         {
             camera.aimed = true;
         }
@@ -515,6 +537,10 @@ fn orbit_input(
         }
         if keys.pressed(KeyCode::KeyE) {
             target.yaw += settings.orbit_speed * dt;
+        }
+
+        if tilt {
+            target.pitch += f32::from(vertical_arrow) * settings.orbit_speed * dt;
         }
 
         // Mouse drags.
@@ -531,13 +557,15 @@ fn orbit_input(
             target.focus += -right * step.x + forward * step.y / target.pitch.sin().max(0.3);
         }
 
-        // Wheel zoom, not over the UI.
-        if !over_ui.0 && scroll.delta.y != 0.0 {
-            let lines = match scroll.unit {
-                MouseScrollUnit::Line => scroll.delta.y,
-                MouseScrollUnit::Pixel => scroll.delta.y / 40.0,
-            };
-            target.distance *= (1.0 - 0.12 * lines.clamp(-5.0, 5.0)).max(0.2);
+        if wheel_lines != 0.0 {
+            // macOS can deliver a Shift-wheel notch on the horizontal axis.
+            if tilt {
+                target.pitch += wheel_lines * 5f32.to_radians();
+            } else if sideways {
+                target.yaw -= wheel_lines * 8f32.to_radians();
+            } else {
+                target.distance *= (1.0 - 0.12 * wheel_lines).max(0.2);
+            }
         }
 
         target.pitch = target.pitch.clamp(settings.min_pitch, settings.max_pitch);
@@ -623,8 +651,7 @@ mod tests {
     use bevy::camera::RenderTarget;
     use bevy::picking::pointer::Location;
 
-    #[test]
-    fn right_click_and_pan_are_mutually_exclusive() {
+    fn input_app() -> (App, Entity, Entity) {
         let mut app = App::new();
         app.init_resource::<Time<Real>>()
             .init_resource::<ButtonInput<KeyCode>>()
@@ -641,6 +668,138 @@ mod tests {
             .spawn((Window::default(), PrimaryWindow))
             .id();
         let camera = app.world_mut().spawn(OrbitCamera::default()).id();
+        (app, window, camera)
+    }
+
+    #[test]
+    fn shift_arrows_tilt_without_panning_and_respect_the_pitch_limits() {
+        let (mut app, _, camera) = input_app();
+        app.world_mut()
+            .resource_mut::<Time<Real>>()
+            .advance_by(std::time::Duration::from_millis(100));
+        let pose = |app: &App| app.world().get::<OrbitCamera>(camera).unwrap().target;
+        let start = pose(&app);
+        let settings = app.world().resource::<CameraSettings>().clone();
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.press(KeyCode::ShiftLeft);
+        keys.press(KeyCode::ArrowUp);
+        app.world_mut().resource_mut::<KeyboardCaptured>().0 = true;
+        app.update();
+        assert_eq!(pose(&app), start);
+
+        app.world_mut().resource_mut::<KeyboardCaptured>().0 = false;
+        for _ in 0..12 {
+            app.update();
+        }
+        assert_eq!(
+            pose(&app),
+            OrbitPose {
+                pitch: settings.max_pitch,
+                ..start
+            }
+        );
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.release(KeyCode::ArrowUp);
+        keys.press(KeyCode::ArrowDown);
+        for _ in 0..12 {
+            app.update();
+        }
+        assert_eq!(
+            pose(&app),
+            OrbitPose {
+                pitch: settings.min_pitch,
+                ..start
+            }
+        );
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .release(KeyCode::ShiftLeft);
+        app.update();
+        assert_ne!(pose(&app).focus, start.focus);
+        assert_eq!(pose(&app).pitch, settings.min_pitch);
+    }
+
+    #[test]
+    fn wheel_zooms_and_shift_wheel_tilts_for_both_scroll_units() {
+        for (unit, step) in [(MouseScrollUnit::Line, 1.0), (MouseScrollUnit::Pixel, 40.0)] {
+            let (mut app, _, camera) = input_app();
+            let pose = |app: &App| app.world().get::<OrbitCamera>(camera).unwrap().target;
+            let start = pose(&app);
+            app.world_mut().insert_resource(AccumulatedMouseScroll {
+                unit,
+                delta: Vec2::new(0.0, step),
+            });
+            app.world_mut().resource_mut::<PointerOverUi>().0 = true;
+            app.update();
+            assert_eq!(pose(&app), start);
+            assert!(!app.world().get::<OrbitCamera>(camera).unwrap().aimed);
+            app.world_mut().resource_mut::<PointerOverUi>().0 = false;
+            app.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .press(KeyCode::ShiftRight);
+            app.update();
+            let tilted = pose(&app);
+            assert_eq!(
+                tilted,
+                OrbitPose {
+                    pitch: start.pitch + 5f32.to_radians(),
+                    ..start
+                }
+            );
+            app.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .release(KeyCode::ShiftRight);
+            app.update();
+            assert_eq!(
+                pose(&app),
+                OrbitPose {
+                    distance: start.distance * 0.88,
+                    ..tilted
+                }
+            );
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn sideways_swipe_orbits_and_shifted_horizontal_wheel_tilts() {
+        let (mut app, _, camera) = input_app();
+        let pose = |app: &App| app.world().get::<OrbitCamera>(camera).unwrap().target;
+        let start = pose(&app);
+        app.world_mut().insert_resource(AccumulatedMouseScroll {
+            unit: MouseScrollUnit::Pixel,
+            delta: Vec2::new(40.0, 2.0),
+        });
+        app.update();
+        let turned = pose(&app);
+        assert_eq!(
+            turned,
+            OrbitPose {
+                yaw: start.yaw - 8f32.to_radians(),
+                ..start
+            }
+        );
+        assert!(app.world().get::<OrbitCamera>(camera).unwrap().aimed);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::ShiftLeft);
+        app.world_mut().insert_resource(AccumulatedMouseScroll {
+            unit: MouseScrollUnit::Line,
+            delta: Vec2::new(-1.0, 0.0),
+        });
+        app.update();
+        assert_eq!(
+            pose(&app),
+            OrbitPose {
+                pitch: turned.pitch - 5f32.to_radians(),
+                ..turned
+            }
+        );
+    }
+
+    #[test]
+    fn right_click_and_pan_are_mutually_exclusive() {
+        let (mut app, window, camera) = input_app();
         let input = |app: &mut App, action, x| {
             app.world_mut().write_message(PointerInput::new(
                 PointerId::Mouse,

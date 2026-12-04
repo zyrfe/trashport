@@ -443,7 +443,7 @@ The port has a class, like a Two Point hospital's stars. Each class has objectiv
 
 ### Research
 
-- The player builds a research object, the Tinkering Bench, and sets a funding level. Funded benches produce research points. Researchers as a staff role come later and make a bench faster.
+- The player builds a research object, the Tinkering Bench, and sets a funding level. Funded benches produce research points. Researchers are room staff in the Tinker Shed, one per bench, and make the bench they work faster; a bench with nobody at it still works, slowly.
 - Points go to one active project at a time, with a queue.
 - Projects sit in three branches:
   - **Profile**: things that attract more and better ships.

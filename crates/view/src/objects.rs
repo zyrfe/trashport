@@ -202,7 +202,22 @@ impl ModelSpawner<'_> {
     }
 }
 
-/// Gives every placed object a transform and a visual when it appears.
+/// Replicated moves replace the position on the same entity, keeping its model.
+pub(crate) fn position_object(
+    event: On<Insert<PlacedObject>>,
+    objects: Query<&PlacedObject>,
+    mut commands: Commands,
+) {
+    if let Ok(object) = objects.get(event.entity) {
+        commands.entity(event.entity).insert((
+            Transform::from_translation(object.center())
+                .with_rotation(Quat::from_rotation_y(object.rotation.yaw())),
+            LevelMember(object.origin.level),
+        ));
+    }
+}
+
+/// Attaches the visual once when a placed object appears.
 pub(crate) fn add_object_visual(
     add: On<Add<PlacedObject>>,
     mut commands: Commands,
@@ -214,12 +229,7 @@ pub(crate) fn add_object_visual(
     let Ok(object) = objects.get(add.entity) else {
         return;
     };
-    commands.entity(add.entity).insert((
-        Transform::from_translation(object.center())
-            .with_rotation(Quat::from_rotation_y(object.rotation.yaw())),
-        Visibility::default(),
-        LevelMember(object.origin.level),
-    ));
+    commands.entity(add.entity).insert(Visibility::default());
     let Some(def) = data.object(&object.def) else {
         warn!("no definition for object `{}`", object.def);
         return;

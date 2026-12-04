@@ -230,6 +230,9 @@ impl GoodKind {
 /// An entry in `goods.ron`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct GoodDef {
+    /// Species that particularly enjoy this good.
+    #[serde(default)]
+    pub favorites: Vec<String>,
     /// Stable id, used in stock slots and save files.
     pub id: String,
     /// Display name.
@@ -321,6 +324,9 @@ pub struct StockSlot {
     /// The last order failed because the wallet could not cover it. Cleared
     /// when an order goes through.
     pub cannot_afford: bool,
+    /// Switch to this good when all paid stock has sold.
+    #[serde(default)]
+    pub next_good: Option<String>,
 }
 
 impl StockSlot {
@@ -565,6 +571,12 @@ pub struct Sold {
     pub at: TilePos,
 }
 
+/// Live notification of a completed customer purchase at a shop or counter.
+#[derive(Message, Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ShopSale {
+    pub at: TilePos,
+}
+
 /// Port-wide settings the player controls. A replicated resource owned by
 /// the server.
 #[derive(Resource, Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -627,6 +639,7 @@ pub enum EconomyCommand {
     SetLandingFee { fee: Money },
     /// Turn the sign: open for business, or closed to new ships.
     SetOpen { open: bool },
+    SetShelfGood { object: TilePos, slot: usize, good: String },
 }
 
 #[cfg(test)]

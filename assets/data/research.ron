@@ -37,11 +37,11 @@
 //
 // The gas-station kit (landing pad, fuel pump, fuel tank, drink and food
 // cabinets, bench, trash bin, pad light and the tinkering bench) has no
-// rule and is unlocked from the start, and so is the snack bar room.
+// rule and is unlocked from the start, as are the snack bar and workshop.
 //
 // Rooms are what the classes mostly open (port_classes.ron): the Truck Stop
 // opens the diner, lounge and restroom, with stairs and the cookers; the
-// Waystation opens the shop, workshop and back kitchen, with shop shelves,
+// Waystation opens the shop and back kitchen, with shop shelves,
 // racks and the kitchen equipment. The staff room comes with Help Wanted. Projects here make each room type
 // better once it is open.
 [

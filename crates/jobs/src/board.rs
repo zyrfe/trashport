@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 use bevy::prelude::*;
 use nav::NavGrid;
-use protocol::coords::{Level, TilePos};
+use protocol::coords::{Edge, Level, TilePos};
 use protocol::jobs::{JobFinished, JobId, JobKind, JobKindSummary, JobSpec, JobState, StaffRole};
 
 use crate::tuning;
@@ -49,8 +49,7 @@ impl Job {
 pub struct Claim {
     pub id: JobId,
     pub spec: JobSpec,
-    /// The walkable tile to stand on: the job's tile, or a neighbour of it
-    /// the worker can reach.
+    /// The reachable tile to stand on. A doorway can be worked from either side.
     pub stand: TilePos,
 }
 
@@ -156,6 +155,12 @@ fn band_range(low: i64, high: i64) -> std::ops::RangeInclusive<Entry> {
     (low, JobId(0))..=(high, JobId(u64::MAX))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct WallWork {
+    edge: Edge,
+    opens_passage: bool,
+}
+
 /// Units of work posted by world state and claimed by staff. Server only.
 ///
 /// Posters call [`JobBoard::post`] and [`JobBoard::cancel`] and react to
@@ -165,7 +170,8 @@ fn band_range(low: i64, high: i64) -> std::ops::RangeInclusive<Entry> {
 ///
 /// # Choosing
 ///
-/// A claim takes the open job of the worker's role with the highest
+/// A trapped technician first looks for a door they can build to reach the port.
+/// Otherwise a claim takes the open job of the worker's role with the highest
 /// effective priority (its priority plus one per
 /// [`tuning::AGE_STEP_TICKS`] waited), and among those the nearest one the
 /// worker can reach. Open jobs are kept sorted by a key that orders them by
@@ -182,6 +188,9 @@ fn band_range(low: i64, high: i64) -> std::ops::RangeInclusive<Entry> {
 pub struct JobBoard {
     now: u64,
     next_id: u64,
+    build_order: HashMap<JobId, i64>,
+    /// Derived from active wall blueprints, including those restored from a save.
+    walls: HashMap<JobId, WallWork>,
     /// Every unfinished job.
     jobs: HashMap<JobId, Job>,
     /// Unfinished jobs by kind and tile.
@@ -233,6 +242,73 @@ impl JobBoard {
         self.jobs.insert(id, job);
         self.open(id);
         id
+    }
+
+    /// A wall can be worked from either side. Opening a passage can also free a trapped worker.
+    pub fn register_wall(&mut self, id: JobId, edge: Edge, opens_passage: bool) {
+        let wall = WallWork { edge, opens_passage };
+        if let Some(job) = self.jobs.get_mut(&id)
+            && self.walls.insert(id, wall) != Some(wall)
+        {
+            job.shunned = None;
+            self.to_check.push(id);
+            self.version += 1;
+        }
+    }
+
+    fn work_stand(&self, id: JobId, job: &Job, nav: &NavGrid, from: TilePos) -> Option<TilePos> {
+        if let Some(&WallWork { edge, .. }) = self.walls.get(&id) {
+            let sides = edge.tiles();
+            if edge.level == job.spec.tile.level || sides.iter().any(|&tile| nav.is_walkable(tile)) {
+                return sides
+                    .into_iter()
+                    .filter(|&tile| nav.reachable(from, tile))
+                    .min_by(|a, b| job_distance(from, *a).total_cmp(&job_distance(from, *b)));
+            }
+        }
+        // Construction can also work from beneath an unsupported upper edge.
+        stand_tile(nav, job.spec.tile, from)
+    }
+
+    /// The tile to step onto when this door connects the work site to the port.
+    pub fn exit_through(&self, id: JobId, stand: TilePos, nav: &NavGrid) -> Option<TilePos> {
+        let wall = self.walls.get(&id)?;
+        if !wall.opens_passage {
+            return None;
+        }
+        let [a, b] = wall.edge.tiles();
+        let other = if stand == a {
+            b
+        } else if stand == b {
+            a
+        } else {
+            return None;
+        };
+        (!nav.reaches_outdoors(stand) && nav.reaches_outdoors(other)).then_some(other)
+    }
+
+    fn escape_door(&self, worker: Entity, at: TilePos, nav: &NavGrid) -> Option<(JobId, TilePos)> {
+        self.walls
+            .iter()
+            .filter(|(_, wall)| wall.opens_passage)
+            .map(|(id, _)| id)
+            .filter_map(|&id| {
+                let job = self.jobs.get(&id)?;
+                if job.state != JobState::Open
+                    || job.parked
+                    || job.shunned == Some((worker, nav.revision()))
+                {
+                    return None;
+                }
+                let stand = self.work_stand(id, job, nav, at)?;
+                self.exit_through(id, stand, nav)?;
+                Some((id, stand))
+            })
+            .min_by(|(id_a, a), (id_b, b)| {
+                job_distance(at, *a)
+                    .total_cmp(&job_distance(at, *b))
+                    .then(id_a.cmp(id_b))
+            })
     }
 
     /// Withdraws a job that is not done yet. A worker on it stops.
@@ -342,7 +418,35 @@ impl JobBoard {
         at: TilePos,
         nav: &NavGrid,
     ) -> Option<Claim> {
-        let (id, stand) = self.choose(worker, role, at, nav)?;
+        let escape = if role == StaffRole::Technician && !nav.reaches_outdoors(at) {
+            self.escape_door(worker, at, nav)
+        } else {
+            None
+        };
+        let (mut id, mut stand) = escape.or_else(|| self.choose(worker, role, at, nav))?;
+        if escape.is_none() && self.jobs.get(&id).is_some_and(|j| j.spec.kind == JobKind::Build)
+            && !self.build_order.is_empty()
+        {
+            let baseline = self.build_order.get(&id).copied().unwrap_or_default();
+            let mut rank = baseline;
+            for (&candidate, job) in &self.jobs {
+                let order = self.build_order.get(&candidate).copied().unwrap_or_default();
+                if job.spec.kind != JobKind::Build || job.state != JobState::Open
+                    || job.parked || order < rank
+                    || job.shunned == Some((worker, nav.revision())) { continue; }
+                if order == rank {
+                    let current = &self.jobs[&id];
+                    let priority = job.effective_priority(self.now).cmp(&current.effective_priority(self.now));
+                    if priority.is_lt() || (priority.is_eq() &&
+                        (job_distance(at, job.spec.tile), candidate) >= (job_distance(at, current.spec.tile), id)) { continue; }
+                }
+                if let Some(tile) = self.work_stand(candidate, job, nav, at) {
+                    id = candidate;
+                    stand = tile;
+                    rank = order;
+                }
+            }
+        }
         let job = self.jobs.get_mut(&id)?;
         let (key, tile, kind, posted) = (job.key, job.spec.tile, job.spec.kind, job.posted);
         job.state = JobState::Claimed;
@@ -414,7 +518,7 @@ impl JobBoard {
                 {
                     continue;
                 }
-                if let Some(stand) = stand_tile(nav, job.spec.tile, at) {
+                if let Some(stand) = self.work_stand(id, job, nav, at) {
                     best = Some((distance, id, stand));
                 }
             }
@@ -439,6 +543,15 @@ impl JobBoard {
         }
         self.retire(id, JobState::Done, Some(worker));
         Work::Finished
+    }
+
+    /// Updates player ordering without interrupting work or losing progress.
+    pub fn set_build_order(&mut self, orders: impl IntoIterator<Item = (JobId, i64)>) {
+        let orders: HashMap<_, _> = orders.into_iter().filter(|(_, rank)| *rank != 0).collect();
+        if self.build_order != orders {
+            self.build_order = orders;
+            self.version += 1;
+        }
     }
 
     /// Changes the priority of an unfinished job, open or claimed, keeping
@@ -471,6 +584,20 @@ impl JobBoard {
     pub fn release(&mut self, id: JobId, worker: Entity) {
         if self.claimed.get(&id) == Some(&worker) {
             self.reopen(id);
+        }
+    }
+
+    /// If the map cut off a claimed wall's original work tile, offer its other side.
+    pub fn give_up_stand(&mut self, claim: Claim, worker: Entity, at: TilePos, nav: &NavGrid) {
+        if self.walls.contains_key(&claim.id)
+            && self
+                .job(claim.id)
+                .and_then(|job| self.work_stand(claim.id, job, nav, at))
+                .is_some_and(|stand| stand != claim.stand)
+        {
+            self.release(claim.id, worker);
+        } else {
+            self.give_up(claim.id, worker, nav);
         }
     }
 
@@ -559,12 +686,11 @@ impl JobBoard {
             }
             self.checks += 1;
             let role = job.spec.kind.role();
-            let tile = job.spec.tile;
             let mut any = false;
             let mut reachable = false;
             for (_, _, at) in workers.iter().filter(|(_, r, _)| *r == role) {
                 any = true;
-                if stand_tile(nav, tile, *at).is_some() {
+                if self.work_stand(id, job, nav, *at).is_some() {
                     reachable = true;
                     break;
                 }
@@ -628,6 +754,7 @@ impl JobBoard {
 
     /// Takes a job off the board for good.
     fn retire(&mut self, id: JobId, state: JobState, worker: Option<Entity>) {
+        self.walls.remove(&id);
         let Some(job) = self.jobs.remove(&id) else {
             return;
         };
@@ -680,6 +807,8 @@ pub(crate) struct SavedJob {
     worker: Option<Entity>,
     progress: u32,
     parked: bool,
+    #[serde(default)]
+    door: Option<Edge>,
     shunned: Option<(protocol::save::Ent, u64)>,
     key: i64,
 }
@@ -722,6 +851,7 @@ impl JobBoard {
                 worker: job.worker,
                 progress: job.progress,
                 parked: job.parked,
+                door: self.walls.get(id).filter(|wall| wall.opens_passage).map(|wall| wall.edge),
                 shunned: job.shunned.map(|(e, rev)| (protocol::save::Ent(e), rev)),
                 key: job.key,
             })
@@ -782,6 +912,9 @@ impl JobBoard {
                 key: saved.key,
             };
             let id = saved.id;
+            if let Some(edge) = saved.door {
+                board.walls.insert(id, WallWork { edge, opens_passage: true });
+            }
             board.at.entry((job.spec.kind, job.spec.tile)).or_default().push(id);
             let kind = job.spec.kind.index();
             match job.state {

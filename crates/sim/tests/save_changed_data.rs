@@ -27,7 +27,7 @@ use sim::protocol::jobs::StaffRole;
 use sim::protocol::peons::{Peon, PeonRole};
 use sim::protocol::pests::Nest;
 use sim::protocol::profile::PortProfile;
-use sim::protocol::research::ResearchState;
+use sim::protocol::research::{ResearchState, RoomUnlocks};
 use sim::protocol::ships::{Ship, ShipPhase, Traffic};
 use sim::rooms::Rooms;
 use sim::save::{Loaded, PendingLoad, format};
@@ -196,6 +196,22 @@ fn count<C: Component>(app: &mut App, matches: impl Fn(&C) -> bool) -> usize {
         .iter(world)
         .filter(|component| matches(component))
         .count()
+}
+
+#[test]
+fn a_saved_gas_station_gets_the_tinker_shed_when_its_class_gate_is_removed() {
+    let mut old = server_with(|app| {
+        let mut data = app.world_mut().resource_mut::<GameData>();
+        let waystation = data.profile.classes.iter_mut()
+            .find(|class| class.id == "waystation").unwrap();
+        waystation.rewards.unlock_rooms.push("workshop".into());
+    });
+    assert!(!old.world().resource::<RoomUnlocks>().is_unlocked("workshop"));
+    let bytes = sim::save::save_bytes(old.world_mut()).expect("saved");
+    let loaded = load(&bytes);
+    let rooms = loaded.world().resource::<RoomUnlocks>();
+    assert!(rooms.is_unlocked("workshop"));
+    assert!(!rooms.is_unlocked("kitchen"));
 }
 
 #[test]

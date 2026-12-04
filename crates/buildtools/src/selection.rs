@@ -114,6 +114,7 @@ pub(crate) fn drop_stale_selection(
     let room = selection.entity.is_some_and(|entity| rooms.contains(entity));
     if gone
         || (active.is_changed()
+            && !matches!(active.tool, crate::Tool::Move(_))
             && !active.can_inspect()
             && selection.entity.is_some()
             && !room)

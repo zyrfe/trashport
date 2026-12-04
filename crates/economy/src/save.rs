@@ -121,6 +121,59 @@ impl Section for EconomySection {
                 let Some(mut stock) = get::<Stock>(world, entity) else {
                     continue;
                 };
+                // Customized shelves keep their positions, inventory and prices even
+                // if another shelf's good was removed from the catalog.
+                let cabinet = world
+                    .get::<PlacedObject>(entity)
+                    .and_then(|o| data.object(&o.def));
+                if let Some((def, kind)) = cabinet.and_then(|d| d.cabinet_kind().map(|k| (d, k))) {
+                    let mut changed = false;
+                    for i in 0..stock.slots.len() {
+                        let shelf = &mut stock.slots[i];
+                        if shelf
+                            .next_good
+                            .as_ref()
+                            .is_some_and(|id| data.good(id).is_none())
+                        {
+                            thrown_out.extend(shelf.next_good.take());
+                            changed = true;
+                        }
+                        if data.good(&shelf.good).is_some() {
+                            continue;
+                        }
+                        thrown_out.push(shelf.good.clone());
+                        let replacement = shelf
+                            .next_good
+                            .take()
+                            .or_else(|| def.stocks.get(i).map(|slot| slot.good.clone()));
+                        let available = |good: &protocol::economy::GoodDef| {
+                            good.kind == kind
+                                && !stock.slots.iter().any(|s| {
+                                    s.good == good.id || s.next_good.as_ref() == Some(&good.id)
+                                })
+                        };
+                        let next = replacement
+                            .as_ref()
+                            .and_then(|id| data.good(id))
+                            .filter(|good| available(good))
+                            .or_else(|| data.goods.iter().find(|good| available(good)));
+                        if let Some(next) = next {
+                            let shelf = &mut stock.slots[i];
+                            shelf.good.clone_from(&next.id);
+                            shelf.price = next.default_price;
+                            shelf.units = 0;
+                            shelf.incoming = 0;
+                            shelf.due = None;
+                            shelf.cannot_afford = false;
+                        }
+                        changed = true;
+                    }
+                    if changed {
+                        stock.slots.retain(|slot| data.good(&slot.good).is_some());
+                        put(world, entity, Some(stock));
+                    }
+                    continue;
+                }
                 let before = stock.slots.len();
                 stock.slots.retain(|slot| {
                     let known = data.good(&slot.good).is_some();

@@ -61,7 +61,7 @@ pub(crate) fn ledger_panel() -> impl Bundle {
         LedgerPanel,
         Node {
             position_type: PositionType::Absolute,
-            left: px(12),
+            right: px(12),
             top: px(152),
             width: px(720),
             max_height: percent(66),

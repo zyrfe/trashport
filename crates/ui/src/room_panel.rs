@@ -159,11 +159,11 @@ pub(crate) fn spawn_layout(parent: &mut ChildSpawnerCommands) {
         ],
     ));
     parent.spawn(text_field(RoomText::Status, BODY, 800, GOOD));
-    parent.spawn((
-        row(8.0),
-        Pickable::IGNORE,
-        children![button("Change type", 14.5, ChangeTypeButton)],
-    ));
+    parent.spawn((row(8.0), Pickable::IGNORE)).with_children(|actions| {
+        crate::toolbar::option_button(actions, "🚪 Place Door",
+            crate::toolbar::RoomOption::Mode(buildtools::RoomMode::ChooseDoor));
+        actions.spawn(button("Change type", 14.5, ChangeTypeButton));
+    });
     parent.spawn((
         Node {
             flex_direction: FlexDirection::Column,
@@ -363,13 +363,14 @@ pub fn checklist(
         if let Some(staff) = &def.staff {
             let no_staff = take(&|p| matches!(p, RoomProblem::NoStaff { .. }));
             let role = staff.role.replace('_', " ");
-            let met = if staff.count == 1 {
+            let need = stats.staff_needed.max(staff.count);
+            let met = if need == 1 {
                 format!("A {role} assigned")
             } else {
-                format!("{} {role}s assigned", staff.count)
+                format!("{need} {role}s assigned")
             };
             let met = match &links.kitchen {
-                Some((name, true)) if stats.staff < staff.count => {
+                Some((name, true)) if stats.staff < need => {
                     format!("{}s in {name} next door", capitalise(&role))
                 }
                 _ => met,
@@ -638,7 +639,9 @@ pub(crate) fn refresh_room_panel(
                     )
                 }
                 Some(role) => {
-                    let need = def.and_then(|d| d.staff.as_ref()).map_or(1, |s| s.count);
+                    let need = def
+                        .and_then(|d| d.staff.as_ref())
+                        .map_or(1, |s| s.count.max(stats.staff_needed));
                     let have = roster.assigned_to(room.id).count();
                     if have >= need as usize {
                         tone = Some(GOOD);

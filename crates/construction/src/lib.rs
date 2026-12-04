@@ -27,6 +27,7 @@
 //! Tuning values are in [`tuning`].
 
 mod save;
+mod ordering;
 pub mod tuning;
 
 use bevy::prelude::*;
@@ -61,8 +62,14 @@ pub struct ConstructionSystems;
 impl Plugin for ConstructionPlugin {
     fn build(&self, app: &mut App) {
         ::save::SaveAppExt::add_save_section::<save::ConstructionSection>(app);
+        ordering::install(app);
         app.init_resource::<FinishedWork>()
             .add_observer(withdraw_job)
+            .add_observer(withdraw_old_equipment_jobs)
+            .add_systems(
+                FixedUpdate,
+                register_wall_jobs.in_set(clock::SimSet::Clock),
+            )
             .configure_sets(
                 FixedUpdate,
                 ConstructionSystems
@@ -77,6 +84,17 @@ impl Plugin for ConstructionPlugin {
                     .in_set(ConstructionSystems)
                     .run_if(is_server),
             );
+    }
+}
+
+fn withdraw_old_equipment_jobs(moved: On<build::EquipmentMoved>, mut board: ResMut<JobBoard>) {
+    let jobs: Vec<_> = board
+        .jobs()
+        .filter(|(_, job)| job.spec.object == Some(moved.0))
+        .map(|(id, _)| id)
+        .collect();
+    for id in jobs {
+        board.cancel(id);
     }
 }
 
@@ -119,6 +137,28 @@ pub fn status(ctx: &BuildContext, work: &BlueprintWork) -> Status {
                 floor: *floor,
             },
         ),
+        BlueprintWork::MoveObject { source, object } => {
+            if standing(ctx.objects, source).is_none() {
+                return Status::Moot;
+            }
+            let command = protocol::build::BuildCommand::MoveObject {
+                source: source.clone(), origin: object.origin, rotation: object.rotation,
+            };
+            match build::plan(ctx, &command, None) {
+                Ok(plan) => Status::Ready(plan.changes),
+                Err(reason) => Status::Waiting(reason),
+            }
+        }
+        BlueprintWork::MoveDoor { from, to, door, replacement } => {
+            if ctx.wall(*from) != *door || ctx.wall(*to) != *replacement {
+                return Status::Moot;
+            }
+            let command = protocol::build::BuildCommand::MoveDoor { from: *from, to: *to };
+            match build::plan(ctx, &command, None) {
+                Ok(plan) => Status::Ready(plan.changes),
+                Err(reason) => Status::Waiting(reason),
+            }
+        }
         BlueprintWork::Wall { edge, wall } if wall.is_none() => {
             if ctx.has_wall(*edge) {
                 Status::Ready(vec![BuildChange::Wall {
@@ -198,8 +238,8 @@ pub fn work_ticks(work: &BlueprintWork, data: &GameData) -> u32 {
         BlueprintWork::Floor { floor, .. } if floor.is_none() => tuning::FLOOR_REMOVAL_WORK,
         BlueprintWork::Floor { .. } => tuning::FLOOR_WORK,
         BlueprintWork::Wall { wall, .. } if wall.is_none() => tuning::WALL_REMOVAL_WORK,
-        BlueprintWork::Wall { .. } => tuning::WALL_WORK,
-        BlueprintWork::Object { object, .. } => object_work(object),
+        BlueprintWork::Wall { .. } | BlueprintWork::MoveDoor { .. } => tuning::WALL_WORK,
+        BlueprintWork::Object { object, .. } | BlueprintWork::MoveObject { object, .. } => object_work(object),
         BlueprintWork::Demolish { object } => {
             ((object_work(object) as f32 * tuning::DEMOLISH_FRACTION).round() as u32).max(1)
         }
@@ -222,7 +262,7 @@ pub fn job_tile(work: &BlueprintWork, nav: &NavGrid) -> TilePos {
     };
     match work {
         BlueprintWork::Floor { tile, .. } => beneath(*tile),
-        BlueprintWork::Wall { edge, .. } => {
+        BlueprintWork::Wall { edge, .. } | BlueprintWork::MoveDoor { to: edge, .. } => {
             let [a, b] = edge.tiles();
             if nav.is_walkable(a) {
                 a
@@ -232,7 +272,7 @@ pub fn job_tile(work: &BlueprintWork, nav: &NavGrid) -> TilePos {
                 beneath(a)
             }
         }
-        BlueprintWork::Object { object, .. } => beside(object, nav).unwrap_or(object.origin),
+        BlueprintWork::Object { object, .. } | BlueprintWork::MoveObject { object, .. } => beside(object, nav).unwrap_or(object.origin),
         BlueprintWork::Demolish { object } => object.origin,
     }
 }
@@ -323,6 +363,7 @@ fn apply_finished(world: &mut World) {
 /// Posts a job for every blueprint that can now be started.
 #[allow(clippy::too_many_arguments)]
 fn post_ready_work(
+    metas: Res<content::ModelMetas>,
     clock: Res<GameClock>,
     grid: Res<Grid>,
     site: Option<Res<Site>>,
@@ -345,6 +386,8 @@ fn post_ready_work(
         data: &data,
         objects: &objects,
         plans: None,
+        metas: &metas,
+        moving: None,
     };
     for (entity, blueprint) in &waiting {
         match status(&ctx, &blueprint.work) {
@@ -363,6 +406,22 @@ fn post_ready_work(
             }
             Status::Waiting(_) => {}
         }
+    }
+}
+
+/// Rebuild the board's wall index as blueprints get jobs or return from a save.
+fn register_wall_jobs(
+    posted: Query<(&BlueprintJob, &Blueprint), Changed<BlueprintJob>>,
+    data: Res<GameData>,
+    mut board: ResMut<JobBoard>,
+) {
+    for (job, blueprint) in &posted {
+        let (edge, opens_passage) = match blueprint.work {
+            BlueprintWork::Wall { edge, wall } => (edge, wall.is_none() || data.wall_passable(wall)),
+            BlueprintWork::MoveDoor { to, .. } => (to, true),
+            _ => continue,
+        };
+        board.register_wall(job.0, edge, opens_passage);
     }
 }
 

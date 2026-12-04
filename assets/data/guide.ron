@@ -199,7 +199,7 @@
             id: "build_bench",
             chapter: "get_clever",
             title: "Somewhere to tinker",
-            hint: "Open the build menu and place a Tinkering Bench. Any quiet corner will do.",
+            hint: "Place a Tinkering Bench from the build menu. To give it a room, choose Tinker Shed in the Rooms tool and mark a 2 × 3 patch of floor that includes the bench.",
             condition: Objective(Installed(object: "research_bench", count: 1)),
             reward: 150,
             pointer: BuildTool(Object("research_bench")),

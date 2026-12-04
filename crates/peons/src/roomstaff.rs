@@ -1,10 +1,12 @@
-//! Room staff: clerks and cooks, each assigned to one room and working at a
-//! post there.
+//! Room staff: clerks, cooks and researchers, each assigned to one room and
+//! working at a post there.
 //!
 //! # Assignment
 //!
-//! A clerk or cook with no room is assigned to the nearest room whose type
-//! needs that role and that is missing nothing but its staff
+//! A clerk, cook or researcher with no room is assigned to the nearest room
+//! whose type needs that role, that is missing nothing but its staff, and
+//! that has fewer than it needs (`RoomStats::staff_needed`: one per
+//! `operated` object if that is more than the type's count)
 //! ([`assign_room_staff`], every [`tuning::ASSIGN_INTERVAL_TICKS`]). The
 //! player reassigns with `StaffCommand::Assign`, to any room the role can
 //! work in ([`can_staff`]: clerks rooms served at a counter, cooks rooms
@@ -25,6 +27,11 @@
 //! grill when there is cooking to do or nobody to serve. A noodle counter is
 //! a counter and a cooker at once: the cook there serves and cooks. A clerk
 //! arriving at a counter a cook is covering takes it over.
+//!
+//! A researcher works an `operated` object in a tinker shed, a Tinkering
+//! Bench, one to a bench. While one is there the bench carries
+//! [`Operated`] ([`mark_operated`]), which the research crate reads to
+//! make it faster.
 //!
 //! # Back kitchens
 //!
@@ -48,7 +55,8 @@ use protocol::clock::GameClock;
 use protocol::defs::GameData;
 use protocol::jobs::StaffRole;
 use protocol::peons::{PeonMotion, PeonStatus};
-use protocol::rooms::{RoomId, RoomProblem, RoomTypeDef, SetRoomStaff};
+use protocol::build::PlacedObject;
+use protocol::rooms::{Operated, RoomId, RoomProblem, RoomTypeDef, SetRoomStaff};
 use rooms::{RoomRecord, Rooms};
 
 use crate::life::RoomLife;
@@ -82,7 +90,7 @@ pub fn can_staff(role: StaffRole, record: &RoomRecord, data: &GameData) -> bool 
                 .any(|need| need.tag == tuning::TAG_COOKER)
                 || !record.objects_tagged(tuning::TAG_COOKER).is_empty()
         }
-        StaffRole::Janitor | StaffRole::Technician => false,
+        StaffRole::Janitor | StaffRole::Technician | StaffRole::Researcher => false,
     }
 }
 
@@ -145,10 +153,9 @@ pub(crate) fn assign_room_staff(
                 let Some(def) = data.room_type(record.kind()) else {
                     return false;
                 };
-                let count = def.staff.as_ref().map_or(0, |need| need.count);
                 role_wanted(def) == Some(role)
                     && wants_staff(record)
-                    && have.get(&record.id()).copied().unwrap_or(0) < count
+                    && have.get(&record.id()).copied().unwrap_or(0) < record.stats().staff_needed
             })
             .min_by(|a, b| {
                 a.distance_from(tile)
@@ -223,18 +230,7 @@ pub(crate) fn report_room_staff(
 /// it, facing it.
 pub fn staff_spot(world: &Surroundings, object: Entity) -> Option<Pose> {
     let placed = world.index.get(object)?;
-    if let Some(pose) = world.metas.object_socket(placed, "staff") {
-        return Some(pose);
-    }
-    let base = Pose::of_object(placed);
-    let forward = base.forward();
-    let reach = if placed.rotation.is_sideways() {
-        placed.size.w as f32
-    } else {
-        placed.size.d as f32
-    } * 0.5
-        + 0.5;
-    Some(Pose::new(base.pos - forward * reach, base.yaw))
+    world.metas.staff_pose(placed, world.data.object(&placed.def)?)
 }
 
 /// The post a room staff member should take in `record`, and its station.
@@ -270,6 +266,24 @@ fn choose_post(
     };
     match role {
         StaffRole::Cook => pick(tuning::TAG_COOKER, false).map(|post| (post, Station::Kitchen)),
+        StaffRole::Researcher => {
+            let operated = |post: &&Entity| {
+                world
+                    .index
+                    .get(**post)
+                    .and_then(|placed| world.data.object(&placed.def))
+                    .is_some_and(|def| def.operated)
+            };
+            let posts = record.objects();
+            posts
+                .iter()
+                .filter(operated)
+                .find(|post| {
+                    commons.claims.posts.get(post) == Some(&entity) && !world.is_broken(**post)
+                })
+                .or_else(|| posts.iter().filter(operated).find(|post| free(post, false)))
+                .map(|&post| (post, Station::Bench))
+        }
         _ => pick(tuning::TAG_COUNTER, true).map(|post| (post, Station::Counter)),
     }
 }
@@ -456,6 +470,10 @@ pub fn step(
                         busy = commons.life.waiting.contains_key(&post);
                     }
                 }
+                Station::Bench => {
+                    // Tinkering is never done.
+                    busy = true;
+                }
                 Station::Counter => {
                     busy = commons.life.waiting.contains_key(&post);
                     if staff.role == StaffRole::Cook {
@@ -491,5 +509,25 @@ pub fn step(
             };
         }
         _ => brain.set_task(Task::Think, now),
+    }
+}
+
+/// Puts [`Operated`] on the objects staff are working this tick, and takes
+/// it off the rest.
+pub(crate) fn mark_operated(
+    mut commands: Commands,
+    life: Res<RoomLife>,
+    marked: Query<Entity, With<Operated>>,
+    objects: Query<(), With<PlacedObject>>,
+) {
+    for entity in &marked {
+        if !life.operated.contains_key(&entity) {
+            commands.entity(entity).remove::<Operated>();
+        }
+    }
+    for &object in life.operated.keys() {
+        if !marked.contains(object) && objects.contains(object) {
+            commands.entity(object).insert(Operated);
+        }
     }
 }

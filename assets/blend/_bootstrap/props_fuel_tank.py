@@ -132,9 +132,12 @@ fr_g = L.frame_from((gx, gy - 0.032, gz), (1, 0, 0), (0, 0, 1))
 P(L.prism(L.arc_quads(0, 0, 0.09, 0.09, 0.07, 0.07, 150, 90, 4), fr_g, 0.003, "neon_red"))
 P(L.prism(L.arc_quads(0, 0, 0.09, 0.09, 0.07, 0.07, 90, 30, 4), fr_g, 0.003, "hazard_yellow"))
 P(L.prism(L.arc_quads(0, 0, 0.09, 0.09, 0.07, 0.07, 30, -30, 4), fr_g, 0.003, "teal"))
-na = math.radians(115)
-P(L.prism([[(-0.01 * math.sin(na), 0.01 * math.cos(na)), (0.085 * math.cos(na), 0.085 * math.sin(na)),
-            (0.01 * math.sin(na), -0.01 * math.cos(na))]], fr_g, 0.006, "dark_metal"))
+# The game turns this node clockwise from the empty (red) end of the scale.
+na = math.radians(150)
+needle = L.prism([[(-0.01 * math.sin(na), 0.01 * math.cos(na)), (0.085 * math.cos(na), 0.085 * math.sin(na)),
+                   (0.01 * math.sin(na), -0.01 * math.cos(na))]],
+                 L.frame_from((0, 0, 0), fr_g[1], fr_g[2]), 0.006, "dark_metal", name="fuel_level_needle")
+needle.location = fr_g[0]
 
 # ---------------------------------------------------------------- hazard placard
 px, pz = 0.12, ZC + 0.02

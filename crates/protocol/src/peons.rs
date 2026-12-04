@@ -610,3 +610,16 @@ pub enum StaffCommand {
     /// would refuse.
     Move { staff: StaffId, tile: TilePos },
 }
+
+/// Ordered floor markings, keyed by the tile where the first customer stands.
+#[derive(Resource, Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct QueueLanes(pub std::collections::BTreeMap<TilePos, Vec<TilePos>>);
+
+pub const MAX_QUEUE_TILES: usize = 64;
+
+#[derive(Message, Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub enum QueuePaint {
+    /// Start a lane, or replace the portion from an existing mark to its tail.
+    Paint(Vec<TilePos>),
+    Erase(TilePos),
+}

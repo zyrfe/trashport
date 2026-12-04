@@ -23,7 +23,9 @@ use bevy::{
     world_serialization::{WorldAssetRoot, WorldInstanceReady},
 };
 use clap::Parser;
+use protocol::jobs::StaffRole;
 use serde::Deserialize;
+use view::hats::{CharacterOutfit, dress_character, hat_model, hat_transform, head_of};
 
 #[derive(Parser)]
 #[command(about = "Export changed Blender sources and capture a PNG with Bevy")]
@@ -44,6 +46,8 @@ struct Model {
     at: [f32; 3],
     #[serde(default)]
     yaw: f32,
+    #[serde(default)]
+    staff: Option<StaffRole>,
 }
 
 #[derive(Deserialize)]
@@ -76,6 +80,7 @@ fn main() -> Result<(), Error> {
                 model: args.subject,
                 at: [0.; 3],
                 yaw: 0.,
+                staff: None,
             }],
             azimuth: azimuth(),
             elevation: elevation(),
@@ -98,24 +103,46 @@ fn main() -> Result<(), Error> {
         if !model.yaw.is_finite() || !model.at.iter().all(|v| v.is_finite()) {
             return Err("model coordinates and yaw must be finite".into());
         }
-        if bounds.contains_key(&model.model) {
-            continue;
+        model.model = export_model(&assets, &mut bounds, &model.model)?;
+        if let Some(role) = model.staff {
+            let species = model.model.strip_prefix("characters/").unwrap_or_default();
+            if head_of(species).is_none() {
+                return Err(format!("{} has no staff head fitting", model.model).into());
+            }
+            export_model(&assets, &mut bounds, hat_id(role))?;
         }
-        let mut options = Options::new(&assets);
-        options.only = Some(model.model.clone());
-        let report = assetpipe::run(&options)?;
-        let asset = report.assets.first().ok_or("model missing from export")?;
-        if report.failed() > 0 {
-            return Err(format!("{}: {:?}", model.model, asset.status).into());
-        }
-        let meta = asset.meta.as_ref().ok_or("export has no model metadata")?;
-        model.model = asset.name();
-        bounds.insert(model.model.clone(), meta.bounds);
     }
     if let Some(parent) = args.output.parent() {
         fs::create_dir_all(parent)?;
     }
     capture(shot, &bounds, assets, args.output)
+}
+
+fn hat_id(role: StaffRole) -> &'static str {
+    hat_model(role)
+        .unwrap()
+        .trim_start_matches("models/")
+        .trim_end_matches(".glb")
+}
+
+fn export_model(
+    assets: &std::path::Path,
+    bounds: &mut HashMap<String, Bounds>,
+    id: &str,
+) -> Result<String, Error> {
+    if bounds.contains_key(id) {
+        return Ok(id.to_owned());
+    }
+    let mut options = Options::new(assets);
+    options.only = Some(id.to_owned());
+    let report = assetpipe::run(&options)?;
+    let asset = report.assets.first().ok_or("model missing from export")?;
+    if report.failed() > 0 {
+        return Err(format!("{id}: {:?}", asset.status).into());
+    }
+    let meta = asset.meta.as_ref().ok_or("export has no model metadata")?;
+    bounds.insert(asset.name(), meta.bounds);
+    Ok(asset.name())
 }
 
 #[derive(Resource, Default)]
@@ -150,7 +177,9 @@ fn capture(
             .disable::<WinitPlugin>()
             .disable::<PipelinedRenderingPlugin>(),
     )
-    .init_resource::<Capture>();
+    .init_resource::<Capture>()
+    .add_observer(dress_character)
+    .add_observer(|_: On<WorldInstanceReady>, mut state: ResMut<Capture>| state.ready += 1);
     while app.plugins_state() == bevy::app::PluginsState::Adding {
         bevy::tasks::tick_global_task_pools_on_main_thread();
     }
@@ -158,25 +187,42 @@ fn capture(
     app.cleanup();
     let world = app.world_mut();
     let mut points = Vec::new();
-    let total = shot.models.len();
-    for model in shot.models {
+    let total = shot.models.len() + shot.models.iter().filter(|m| m.staff.is_some()).count();
+    for (i, model) in shot.models.into_iter().enumerate() {
         let transform = Transform::from_translation(model.at.into())
             .with_rotation(Quat::from_rotation_y(model.yaw.to_radians()));
-        let b = bounds[&model.model];
-        for x in [b.min[0], b.max[0]] {
-            for y in [b.min[1], b.max[1]] {
-                for z in [b.min[2], b.max[2]] {
-                    points.push(transform.transform_point(Vec3::new(x, y, z)));
-                }
-            }
-        }
+        let mut parts = vec![(transform.to_matrix(), bounds[&model.model])];
         let path = format!("models/{}.glb", model.model);
         let handle = world
             .resource::<AssetServer>()
             .load(GltfAssetLabel::Scene(0).from_asset(path));
-        world
-            .spawn((WorldAssetRoot(handle), transform))
-            .observe(|_: On<WorldInstanceReady>, mut state: ResMut<Capture>| state.ready += 1);
+        let species = model.model.trim_start_matches("characters/");
+        let outfit = if let Some(role) = model.staff {
+            let (center, radii) = head_of(species).unwrap();
+            let fitted = hat_transform(center, radii);
+            parts.push((
+                transform.to_matrix() * fitted.to_matrix(),
+                bounds[hat_id(role)],
+            ));
+            Some(CharacterOutfit::Staff { role, model: species.to_owned() })
+        } else {
+            CharacterOutfit::visitor(species, &format!("Visitor {i}"))
+        };
+        if let Some(outfit) = outfit {
+            world.spawn((outfit, transform, Visibility::default()))
+                .with_child(WorldAssetRoot(handle));
+        } else {
+            world.spawn((WorldAssetRoot(handle), transform));
+        }
+        for (matrix, bounds) in parts {
+            for x in [bounds.min[0], bounds.max[0]] {
+                for y in [bounds.min[1], bounds.max[1]] {
+                    for z in [bounds.min[2], bounds.max[2]] {
+                        points.push(matrix.transform_point3(Vec3::new(x, y, z)));
+                    }
+                }
+            }
+        }
     }
     // Fit the transformed bounds in camera space, including rotated scene instances.
     let (a, e) = (shot.azimuth.to_radians(), shot.elevation.to_radians());

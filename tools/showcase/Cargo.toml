@@ -6,6 +6,8 @@ publish.workspace = true
 
 [dependencies]
 assetpipe.workspace = true
+protocol.workspace = true
+view.workspace = true
 bevy = { workspace = true, features = ["3d"] }
 clap.workspace = true
 ron.workspace = true

@@ -27,7 +27,7 @@ use bevy::prelude::*;
 use bevy_replicon::prelude::*;
 use grid::Grid;
 use net::is_server;
-use protocol::build::{Blueprint, BuildCommand, FloorId, PlacedObject, WallId, footprint_rect};
+use protocol::build::{Blueprint, BlueprintWork, BuildCommand, FloorId, PlacedObject, WallId, footprint_rect};
 use protocol::coords::{Edge, Level, TilePos};
 use protocol::defs::{GameData, ObjectKind, ObjectLayer};
 use protocol::feedback::CommandRejected;
@@ -37,6 +37,7 @@ use protocol::site::Site;
 pub mod plans;
 mod save;
 mod stairs;
+mod staff_space;
 
 pub use plans::{Blueprints, Construction, queue_plan};
 pub use stairs::{StairsRef, StairsRejection, check_stairs_placement, check_stairs_removal};
@@ -51,7 +52,8 @@ pub struct BuildPlugin;
 impl Plugin for BuildPlugin {
     fn build(&self, app: &mut App) {
         ::save::SaveAppExt::add_save_section::<save::BuildSection>(app);
-        app.init_resource::<ObjectIndex>()
+        app.init_resource::<content::ModelMetas>()
+            .init_resource::<ObjectIndex>()
             .init_resource::<Blueprints>()
             .init_resource::<Construction>()
             .replicate::<PlacedObject>()
@@ -213,6 +215,10 @@ pub enum BuildRejection {
     Overlaps(String),
     /// A wall runs through the footprint.
     WallInTheWay,
+    /// A worker needs clear standing room at this station.
+    StaffSpaceBlocked,
+    WallBlocksStaffPosition,
+    StaffPositionNeedsFloor,
     /// The wall would run through an object.
     ObjectInTheWay,
     /// Nothing at the target to remove.
@@ -250,6 +256,9 @@ impl fmt::Display for BuildRejection {
             BuildRejection::NeedsFloor => write!(f, "Needs a floor"),
             BuildRejection::Overlaps(name) => write!(f, "Overlaps {name}"),
             BuildRejection::WallInTheWay => write!(f, "A wall is in the way"),
+            BuildRejection::StaffSpaceBlocked => write!(f, "Staff need clear space to stand at this station"),
+            BuildRejection::WallBlocksStaffPosition => write!(f, "A wall blocks the staff position"),
+            BuildRejection::StaffPositionNeedsFloor => write!(f, "Staff need a floor to stand on"),
             BuildRejection::ObjectInTheWay => write!(f, "An object is in the way"),
             BuildRejection::NothingThere => write!(f, "Nothing to remove"),
             BuildRejection::NothingToChange => write!(f, "Already built"),
@@ -278,6 +287,7 @@ pub enum BuildChange {
         wall: WallId,
     },
     SpawnObject(PlacedObject),
+    MoveObject { entity: Entity, source: PlacedObject, object: PlacedObject },
     DespawnObject {
         entity: Entity,
         object: PlacedObject,
@@ -304,6 +314,14 @@ pub enum Target {
 }
 
 impl BuildPlan {
+    /// Credits returned by cancelling prepaid work in this command.
+    pub fn blueprint_refund(&self) -> i64 {
+        self.changes.iter().filter_map(|change| match change {
+            BuildChange::CancelBlueprint { refund, .. } => Some(*refund),
+            _ => None,
+        }).sum()
+    }
+
     /// Whether a tile or edge will be changed, for ghost previews.
     pub fn is_skipped(&self, target: Target) -> bool {
         self.skipped.iter().any(|(t, _)| *t == target)
@@ -334,6 +352,9 @@ pub struct BuildContext<'a> {
     pub site: &'a Site,
     pub data: &'a GameData,
     pub objects: &'a ObjectIndex,
+    pub metas: &'a content::ModelMetas,
+    /// Omit this standing object while validating its own move.
+    pub moving: Option<Entity>,
     pub plans: Option<&'a Blueprints>,
 }
 
@@ -345,6 +366,8 @@ impl<'a> BuildContext<'a> {
             site: world.get_resource::<Site>()?,
             data: world.get_resource::<GameData>()?,
             objects: world.get_resource::<ObjectIndex>()?,
+            moving: None,
+            metas: world.get_resource::<content::ModelMetas>()?,
             plans: world.get_resource::<Blueprints>(),
         })
     }
@@ -424,13 +447,27 @@ pub fn plan(
             }
             let mut plan = BuildPlan::default();
             for edge in run.edges() {
-                if ctx.wall_is_planned(edge) {
-                    plan.skipped
-                        .push((Target::Edge(edge), BuildRejection::Planned));
-                    continue;
-                }
+                let existing = ctx.plans.and_then(|plans| plans.wall_work(edge));
+                let replace = match existing {
+                    None => None,
+                    Some((entity, BlueprintWork::Wall { wall, .. }))
+                        if def.passable && !wall.is_none() && !ctx.data.wall_passable(*wall) =>
+                    {
+                        Some(entity)
+                    }
+                    Some(_) => {
+                        plan.skipped.push((Target::Edge(edge), BuildRejection::Planned));
+                        continue;
+                    }
+                };
                 match check_wall_placement(ctx, edge, *wall) {
                     Ok(()) => {
+                        if let Some(entity) = replace {
+                            plan.changes.push(ctx.cancel(entity));
+                            if ctx.grid.wall(edge) == *wall {
+                                continue;
+                            }
+                        }
                         plan.changes.push(BuildChange::Wall { edge, wall: *wall });
                         plan.cost += def.cost;
                     }
@@ -439,13 +476,47 @@ pub fn plan(
             }
             plan.finish()
         }
+        BuildCommand::MoveDoor { from, to } => {
+            if from.level != to.level || !ctx.site.contains_edge(*from) || !ctx.site.contains_edge(*to) {
+                return Err(BuildRejection::OutOfBounds);
+            }
+            if ctx.wall_is_planned(*from) || ctx.wall_is_planned(*to) {
+                return Err(BuildRejection::Planned);
+            }
+            if !ctx.is_doorway(*from) {
+                return Err(BuildRejection::Refused("Choose a built doorway to move".into()));
+            }
+            if ctx.is_doorway(*to) {
+                return Err(BuildRejection::NothingToChange);
+            }
+            let door = ctx.wall(*from);
+            let replacement = ctx.wall(*to);
+            check_wall_placement(ctx, *to, door)?;
+            if !replacement.is_none() {
+                check_wall_placement(ctx, *from, replacement)?;
+            }
+            Ok(BuildPlan {
+                changes: vec![BuildChange::Wall { edge: *from, wall: replacement },
+                              BuildChange::Wall { edge: *to, wall: door }],
+                ..Default::default()
+            })
+        }
         BuildCommand::RemoveWalls { run } => {
             if run.len > MAX_RUN_LEN {
                 return Err(BuildRejection::TooLarge);
             }
             let mut plan = BuildPlan::default();
             for edge in run.edges() {
-                if ctx.has_wall(edge) {
+                if let Some((entity, BlueprintWork::MoveDoor { .. })) =
+                    ctx.plans.and_then(|plans| plans.wall_work(edge))
+                {
+                    // Either endpoint cancels the same job, even the edge that
+                    // would become empty. A drag can cover both endpoints.
+                    let cancel = ctx.cancel(entity);
+                    if !plan.changes.contains(&cancel) {
+                        plan.changes.push(cancel);
+                    }
+                } else if ctx.has_wall(edge) {
                     plan.changes.push(match ctx.planned_wall(edge) {
                         Some(blueprint) => ctx.cancel(blueprint),
                         None => BuildChange::Wall {
@@ -473,14 +544,7 @@ pub fn plan(
             if owner.is_some() && !def.buildable {
                 return Err(BuildRejection::NotBuildable(def.name.clone()));
             }
-            let object = PlacedObject {
-                def: def.id.clone(),
-                origin: *origin,
-                rotation: *rotation,
-                size: def.footprint().rotated(*rotation),
-                layer: def.layer,
-                owner,
-            };
+            let object = PlacedObject::new(def, *origin, *rotation, owner);
             check_object_placement(ctx, &object)?;
             let mut changes = Vec::new();
             if def.kind == ObjectKind::Stairs {
@@ -497,6 +561,25 @@ pub fn plan(
                 changes,
                 cost: def.cost,
                 skipped: Vec::new(),
+            })
+        }
+        BuildCommand::MoveObject { source, origin, rotation } => {
+            let entity = ctx.objects.at(source.origin, source.layer)
+                .filter(|entity| ctx.objects.get(*entity) == Some(source))
+                .ok_or(BuildRejection::NothingThere)?;
+            if ctx.plans.is_some_and(|p| p.move_of(source).is_some() || p.demolition_of(source).is_some()) {
+                return Err(BuildRejection::Planned);
+            }
+            let def = ctx.data.object(&source.def).filter(|d| d.movable_equipment())
+                .ok_or_else(|| BuildRejection::Refused("Select movable equipment".into()))?;
+            let object = PlacedObject::new(def, *origin, *rotation, source.owner);
+            if object == *source {
+                return Err(BuildRejection::NothingToChange);
+            }
+            check_object_placement(&BuildContext { moving: Some(entity), ..*ctx }, &object)?;
+            Ok(BuildPlan {
+                changes: vec![BuildChange::MoveObject { entity, source: source.clone(), object }],
+                ..Default::default()
             })
         }
         BuildCommand::RemoveObject { tile } => {
@@ -518,7 +601,9 @@ pub fn plan(
                     },
                 )?;
             }
-            let change = if ctx.is_blueprint(entity) {
+            let change = if let Some(pending) = ctx.plans.and_then(|p| p.move_of(&object)) {
+                ctx.cancel(pending)
+            } else if ctx.is_blueprint(entity) {
                 ctx.cancel(entity)
             } else {
                 BuildChange::DespawnObject { entity, object }
@@ -568,6 +653,9 @@ pub fn check_floor_removal(ctx: &BuildContext, tile: TilePos) -> Result<(), Buil
         return Err(StairsRejection::ServesStairs.into());
     }
     if tile.level > 0 {
+        if staff_space::station_needs_tile(ctx, tile) {
+            return Err(BuildRejection::StaffPositionNeedsFloor);
+        }
         if ctx.top_object_at(tile).is_some() {
             return Err(BuildRejection::SupportsObject);
         }
@@ -602,6 +690,9 @@ pub fn check_wall_placement(
     }
     if ctx.splits_object(edge) {
         return Err(BuildRejection::ObjectInTheWay);
+    }
+    if staff_space::wall_blocks_station(ctx, edge) {
+        return Err(BuildRejection::WallBlocksStaffPosition);
     }
     if ctx.wall_blocks_stairs(edge, wall) {
         return Err(StairsRejection::BlocksStairs.into());
@@ -694,6 +785,7 @@ pub fn check_object_placement(
     if stairs::object_blocks_stairs(ctx, object) {
         return Err(StairsRejection::BlocksStairs.into());
     }
+    staff_space::check_station(ctx, object)?;
     if ctx.object_blocks_doorway(object) {
         return Err(BuildRejection::BlocksDoorway);
     }
@@ -784,7 +876,7 @@ fn process_build_commands(world: &mut World) {
             continue;
         }
         let staffed = world.get_resource::<Construction>() == Some(&Construction::Staffed);
-        let spawned = if staffed {
+        let spawned = if staffed || matches!(request.command, BuildCommand::MoveObject { .. }) {
             queue_plan(world, &request.command, &request.plan, owner)
         } else {
             apply_plan(world, &request.plan)
@@ -807,6 +899,10 @@ fn process_build_commands(world: &mut World) {
     }
 }
 
+/// A technician finished moving an existing piece of equipment.
+#[derive(Event)]
+pub struct EquipmentMoved(pub Entity);
+
 /// Applies a validated plan to the world. Returns spawned object entities.
 pub fn apply_plan(world: &mut World, plan: &BuildPlan) -> Vec<Entity> {
     let mut spawned = Vec::new();
@@ -820,6 +916,10 @@ pub fn apply_plan(world: &mut World, plan: &BuildPlan) -> Vec<Entity> {
             }
             BuildChange::SpawnObject(object) => {
                 spawned.push(world.spawn((object.clone(), Replicated)).id());
+            }
+            BuildChange::MoveObject { entity, object, .. } => {
+                world.entity_mut(*entity).insert(object.clone());
+                world.trigger(EquipmentMoved(*entity));
             }
             BuildChange::DespawnObject { entity, .. } => {
                 world.despawn(*entity);
