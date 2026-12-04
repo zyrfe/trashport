@@ -1,0 +1,8 @@
+(
+    id: "rock_vendor",
+    category: "props",
+    bounds: (min: (-0.8, 0.0, -0.42), max: (0.8, 1.91, 0.484)),
+    sockets: { "use": (translation: (0.0, 0.0, 0.82), yaw: 3.1416) },
+    animations: [],
+    triangles: 4284,
+)

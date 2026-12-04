@@ -469,11 +469,16 @@ pub fn deliver(slot: &mut StockSlot, now: u64) -> bool {
 }
 
 /// Whether auto-restock should order for this slot now.
-pub fn wants_reorder(slot: &StockSlot) -> bool {
+pub fn wants_reorder(slot: &StockSlot, kind: GoodKind) -> bool {
+    let percent = if kind == GoodKind::Fuel {
+        tuning::FUEL_REORDER_PERCENT
+    } else {
+        tuning::REORDER_PERCENT
+    };
     slot.auto_restock
         && slot.incoming == 0
         && slot.shortfall() > 0
-        && slot.units * 100 <= slot.capacity * tuning::REORDER_PERCENT
+        && u64::from(slot.units) * 100 <= u64::from(slot.capacity) * u64::from(percent)
 }
 
 /// A new, empty stock for an object definition, or `None` if it sells
@@ -1042,20 +1047,18 @@ fn auto_restock(
     mut ledger: ResMut<Ledger>,
 ) {
     for mut stock in &mut stocks {
-        if !stock.slots.iter().any(wants_reorder) {
-            continue;
-        }
-        for slot in &mut stock.slots {
-            if !wants_reorder(slot) {
-                continue;
-            }
+        for index in 0..stock.slots.len() {
+            let slot = &stock.slots[index];
             let Some(good) = data.good(&slot.good) else {
                 continue;
             };
+            if !wants_reorder(slot, good.kind) {
+                continue;
+            }
             // A failed order leaves `cannot_afford` set for the UI and is
             // retried next tick.
             let _ = place_order(
-                slot,
+                &mut stock.slots[index],
                 good,
                 clock.tick,
                 &mut wallet,

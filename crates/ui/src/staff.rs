@@ -60,6 +60,7 @@ pub(crate) enum StaffText {
     RosterState(StaffId),
     RosterWage(StaffId),
     JobOpen(JobKind),
+    JobBlocked(JobKind),
     JobClaimed(JobKind),
     JobWait(JobKind),
     JobWarning,
@@ -113,6 +114,19 @@ pub fn kind_backlogged(summary: &JobSummary, kind: JobKind, staff: usize, now: u
         .oldest_since
         .is_some_and(|since| now.saturating_sub(since) > SLOW_WAIT_TICKS);
     per_worker > BACKLOG_PER_WORKER || (per_worker > SLOW_PER_WORKER && waited)
+}
+
+/// Whether there is work for this role, but every open job is out of reach.
+fn waiting_for_access(summary: &JobSummary, role: StaffRole) -> bool {
+    let mut blocked = false;
+    for kind in JobKind::ALL.into_iter().filter(|kind| kind.role() == role) {
+        let counts = summary.kind(kind);
+        if counts.open > counts.unreachable {
+            return false;
+        }
+        blocked |= counts.unreachable > 0;
+    }
+    blocked
 }
 
 /// Which roles are short of hands, for the warning line.
@@ -194,6 +208,7 @@ pub(crate) fn staff_panel() -> impl Bundle {
                     GridTrack::fr(2.0),
                     GridTrack::fr(1.0),
                     GridTrack::fr(1.0),
+                    GridTrack::fr(1.0),
                     GridTrack::fr(1.4),
                 ],
                 column_gap: px(8),
@@ -207,6 +222,7 @@ pub(crate) fn staff_panel() -> impl Bundle {
                     children![text_colored(kind.label(), BODY, 600, TEXT)],
                 ),
                 job_cell(StaffText::JobOpen(kind), true),
+                job_cell(StaffText::JobBlocked(kind), true),
                 job_cell(StaffText::JobClaimed(kind), true),
                 job_cell(StaffText::JobWait(kind), true),
             ],
@@ -278,6 +294,7 @@ pub(crate) fn staff_panel() -> impl Bundle {
                         GridTrack::fr(2.0),
                         GridTrack::fr(1.0),
                         GridTrack::fr(1.0),
+                        GridTrack::fr(1.0),
                         GridTrack::fr(1.4),
                     ],
                     column_gap: px(8),
@@ -292,7 +309,15 @@ pub(crate) fn staff_panel() -> impl Bundle {
                             ..default()
                         },
                         Pickable::IGNORE,
-                        children![text_colored("Open", SMALL, 700, MUTED)],
+                        children![text_colored("Ready", SMALL, 700, MUTED)],
+                    ),
+                    (
+                        Node {
+                            justify_content: JustifyContent::FlexEnd,
+                            ..default()
+                        },
+                        Pickable::IGNORE,
+                        children![text_colored("Blocked", SMALL, 700, MUTED)],
                     ),
                     (
                         Node {
@@ -581,6 +606,8 @@ pub(crate) fn refresh_staff_panel(
                     });
                     let state = match member.job {
                         Some(job) => format!("{} \u{00B7} {}", member.state.label(), job.label()),
+                        None if member.state == StaffState::Idle
+                            && waiting_for_access(summary, member.role) => "Waiting for access".to_owned(),
                         None => member.state.label().to_owned(),
                     };
                     if member.role.takes_jobs() {
@@ -599,20 +626,25 @@ pub(crate) fn refresh_staff_panel(
                 .get(id)
                 .map_or(String::new(), |m| format!("{} / day", m.wage.whole())),
             StaffText::JobOpen(kind) => {
-                let open = summary.kind(kind).open;
+                let counts = summary.kind(kind);
+                let open = counts.open.saturating_sub(counts.unreachable);
                 let staff = roster.count(kind.role());
                 if kind_backlogged(summary, kind, staff, now) {
                     tone = Some(WARN);
                 }
                 open.to_string()
             }
+            StaffText::JobBlocked(kind) => summary.kind(kind).unreachable.to_string(),
             StaffText::JobClaimed(kind) => summary.kind(kind).claimed.to_string(),
             StaffText::JobWait(kind) => match summary.kind(kind).oldest_since {
                 Some(since) if summary.kind(kind).open > 0 => wait_text(now.saturating_sub(since)),
                 _ => "-".into(),
             },
             StaffText::JobWarning => {
-                if short.is_empty() {
+                if short.is_empty() && summary.kinds.iter().any(|counts| counts.unreachable > 0) {
+                    tone = Some(WARN);
+                    "Some jobs are waiting for a clear route.".into()
+                } else if short.is_empty() {
                     tone = Some(GOOD);
                     "\u{2714} Keeping up with the work.".into()
                 } else {

@@ -123,7 +123,7 @@ pub(crate) fn queue_discarded_object(
 /// Keeps the client's map current and works out which objects customers
 /// cannot reach.
 pub(crate) fn update_reachability(
-    time: Res<Time<Real>>,
+    time: Res<Time<crate::clock::AnimationTime>>,
     site: Option<Res<Site>>,
     grid: Res<Grid>,
     index: Res<ObjectIndex>,

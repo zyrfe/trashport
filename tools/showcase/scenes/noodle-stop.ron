@@ -2,9 +2,9 @@
 (
     models: [
         (model: "props/noodle_counter"),
-        (model: "characters/octopod", at: (-0.9, 0, 1.4), yaw: 150),
-        (model: "characters/shaggy", at: (0.3, 0, -0.8), yaw: 10),
+        (model: "characters/octopod", at: (-1.2, 0, 0.85), yaw: 95),
+        (model: "characters/shaggy", at: (0.95, 0, -0.65), yaw: -12),
     ],
     azimuth: 28,
-    elevation: 24,
+    elevation: 18,
 )

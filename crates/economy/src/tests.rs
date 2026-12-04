@@ -196,13 +196,13 @@ fn restock_orders_are_paid_up_front_and_arrive_later() {
     let fizz = data.good("fizz").unwrap();
     let (mut wallet, mut ledger) = books(100);
     let mut shelf = slot(2, 10, 240);
-    assert!(wants_reorder(&shelf), "2 of 10 is at or below 25%");
+    assert!(wants_reorder(&shelf, fizz.kind), "2 of 10 is at or below 25%");
     let cost = place_order(&mut shelf, fizz, 50, &mut wallet, &mut ledger, None).unwrap();
     assert_eq!(cost, Money::credits(8), "8 units at 1.00");
     assert_eq!(wallet.balance, Money::credits(92));
     assert_eq!((shelf.units, shelf.incoming), (2, 8));
     assert_eq!(shelf.due, Some(50 + tuning::DELIVERY_TICKS));
-    assert!(!wants_reorder(&shelf), "one order at a time");
+    assert!(!wants_reorder(&shelf, fizz.kind), "one order at a time");
     assert_eq!(
         place_order(&mut shelf, fizz, 51, &mut wallet, &mut ledger, None),
         Err(OrderError::AlreadyOrdered)
@@ -215,10 +215,10 @@ fn restock_orders_are_paid_up_front_and_arrive_later() {
         Err(OrderError::Full)
     );
     // Above the threshold, or with auto-restock off, nothing is ordered.
-    assert!(!wants_reorder(&slot(3, 10, 240)));
+    assert!(!wants_reorder(&slot(3, 10, 240), fizz.kind));
     let mut manual = slot(0, 10, 240);
     manual.auto_restock = false;
-    assert!(!wants_reorder(&manual));
+    assert!(!wants_reorder(&manual, fizz.kind));
 }
 
 #[test]
@@ -509,6 +509,25 @@ fn new_shops_order_their_first_stock_and_receive_it() {
             .iter()
             .all(|s| s.units == s.capacity && s.incoming == 0)
     );
+}
+
+#[test]
+fn fuel_auto_restock_orders_at_ninety_percent_and_catches_up_after_delivery() {
+    let mut app = app();
+    let tank = app.world_mut().spawn(Stock {
+        slots: vec![StockSlot { good: "diesel".into(), ..slot(1351, 1500, 135) }],
+    }).id();
+    tick(&mut app, 1);
+    assert_eq!(fridge_stock(&mut app).slots[0].incoming, 0);
+    app.world_mut().get_mut::<Stock>(tank).unwrap().slots[0].units = 1350;
+    tick(&mut app, 1);
+    assert_eq!(fridge_stock(&mut app).slots[0].incoming, 150);
+
+    // Another shuttle draws fuel while the first order is in transit.
+    app.world_mut().get_mut::<Stock>(tank).unwrap().slots[0].units -= 200;
+    tick(&mut app, tuning::DELIVERY_TICKS);
+    let stock = fridge_stock(&mut app);
+    assert_eq!((stock.slots[0].units, stock.slots[0].incoming), (1300, 200));
 }
 
 #[test]

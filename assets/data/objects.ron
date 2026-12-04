@@ -58,6 +58,18 @@
         ],
     ),
     (
+        id: "rock_vendor",
+        name: "Pay Dirt Rock Vendor",
+        category: props,
+        footprint: (2, 1),
+        cost: 480,
+        tags: ["cabinet"],
+        stocks: [
+            (good: "jam_geode", capacity: 10),
+            (good: "sun_salt", capacity: 12),
+        ],
+    ),
+    (
         id: "fuel_pump",
         name: "Fuel Pump",
         category: props,

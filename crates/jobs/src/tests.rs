@@ -305,6 +305,29 @@ fn unreachable_jobs_are_parked_until_the_map_changes() {
 }
 
 #[test]
+fn a_docked_hull_blocks_existing_work_until_departure() {
+    let mut app = app();
+    let job = post(&mut app, spec(JobKind::CleanTile, 20, 20, 1));
+    let janitor = worker(&mut app, StaffRole::Janitor, 10, 10);
+    tick(&mut app);
+    assert_eq!(summary(&app).kind(JobKind::CleanTile).unreachable, 0);
+
+    let ship = app.world_mut().spawn_empty().id();
+    let hull = (19..=21).flat_map(|x| (19..=21).map(move |z| TilePos::new(x, z, 0))).collect();
+    app.world_mut().resource_mut::<nav::NavBlockers>().set(ship, hull);
+    app.update();
+    tick(&mut app);
+    assert_eq!(summary(&app).kind(JobKind::CleanTile).unreachable, 1);
+    assert!(claim(&mut app, janitor).is_none());
+
+    app.world_mut().resource_mut::<nav::NavBlockers>().clear(ship);
+    app.update();
+    tick(&mut app);
+    assert_eq!(summary(&app).kind(JobKind::CleanTile).unreachable, 0);
+    assert_eq!(claim(&mut app, janitor).unwrap().id, job);
+}
+
+#[test]
 fn a_role_with_nobody_parks_nothing() {
     let mut app = app();
     boxed(&mut app, 20, 20, 23, 23, true);

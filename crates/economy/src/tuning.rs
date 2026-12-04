@@ -13,9 +13,13 @@ pub const DEFAULT_LANDING_FEE: Money = Money::credits(20);
 /// Percentage of the build cost paid back when something is bulldozed.
 pub const REFUND_PERCENT: i64 = 50;
 
-/// A slot with auto-restock reorders when its units fall to this percentage
+/// A retail slot with auto-restock reorders when its units fall to this percentage
 /// of capacity or below, and nothing is on order.
 pub const REORDER_PERCENT: u32 = 25;
+
+/// Fuel demand comes in ship-sized bursts. Order while there is still a
+/// reserve to serve the next shuttle during the delivery lead time.
+pub const FUEL_REORDER_PERCENT: u32 = 90;
 
 /// Ticks from placing a restock order to its delivery. 120 ticks is 12
 /// seconds at 1x, 48 game minutes.

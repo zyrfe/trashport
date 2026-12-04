@@ -1,6 +1,6 @@
 ---
 name: trashport-asset-design
-description: Design, revise and show Trashport Blender props, characters and staged scenes. Use for requests to model an asset or capture its actual game geometry for review.
+description: Design, revise and show Trashport Blender props, characters and staged scenes. Use when a Trashport chat message starts with /asset, or when asked to model an asset or capture its actual game geometry for review.
 ---
 
 Work from the Trashport workspace root. Consult the asset contract in CLAUDE.md and the closest existing model in assets/blend. The sketches in docs/concepts are art direction. Use the .blend as the editable source, with geometry, materials, rigs and interaction sockets in its Export collection. Keep presentation cameras and lights outside Export. For a new model, nearby scripts in assets/blend/_bootstrap illustrate the project's scale, palette and construction methods. Several regenerate and overwrite their named source file, so inspect the destination before using one.

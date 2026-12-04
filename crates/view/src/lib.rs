@@ -88,6 +88,8 @@ impl Plugin for ViewPlugin {
             .init_resource::<CharacterLibrary>()
             .init_resource::<ModelParts>()
             .init_resource::<SmoothTick>()
+            .init_resource::<Time<clock::AnimationTime>>()
+            .add_systems(PreUpdate, clock::advance_animation_time)
             .init_resource::<sidecars::Sidecars>()
             .init_resource::<ships::ShipEffects>()
             .init_resource::<labels::Bubbles>()
@@ -157,6 +159,7 @@ impl Plugin for ViewPlugin {
                         hats::attach_hats,
                         characters::drive_rigs,
                         mess::sway_working_staff,
+                        clock::pause_animations,
                     )
                         .chain()
                         .in_set(ViewSystems::Animate),

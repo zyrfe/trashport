@@ -113,7 +113,7 @@ fn bubble_rim(thought: Thought) -> Color {
 /// Starts a bubble when a peon has a new thought, and retires old ones.
 pub(crate) fn update_thought_bubbles(
     mut commands: Commands,
-    time: Res<Time<Real>>,
+    time: Res<Time<crate::clock::AnimationTime>>,
     tick: Res<SmoothTick>,
     peons: Query<(Entity, Ref<PeonStatus>, &PeonVisual), With<Peon>>,
     mut bubbles: ResMut<Bubbles>,

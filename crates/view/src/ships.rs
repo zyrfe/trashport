@@ -303,7 +303,7 @@ pub(crate) fn add_ship_visual(
 /// Places every ship for the current smooth tick.
 pub(crate) fn fly_ships(
     tick: Res<SmoothTick>,
-    time: Res<Time<Real>>,
+    time: Res<Time<crate::clock::AnimationTime>>,
     mut ships: Query<(Entity, &Ship, &ShipVisual, &mut Pickable3d)>,
     children: Query<&Children>,
     mut transforms: Query<&mut Transform>,

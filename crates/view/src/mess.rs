@@ -70,7 +70,7 @@ pub(crate) struct StaffBadges(HashMap<Entity, Entity>);
 /// Gives every staff member a badge, and keeps it in step with their work.
 pub(crate) fn update_staff_badges(
     mut commands: Commands,
-    time: Res<Time<Real>>,
+    time: Res<Time<crate::clock::AnimationTime>>,
     tick: Res<SmoothTick>,
     staff: Query<(Entity, &StaffMember, Option<&PeonStatus>, &PeonVisual)>,
     mut badges: ResMut<StaffBadges>,
@@ -275,7 +275,7 @@ fn spawn_badge(commands: &mut Commands, peon: Entity, role: StaffRole, head: f32
 /// Staff at work sway as they scrub and tinker, when their model has no
 /// `Work` animation to play instead.
 pub(crate) fn sway_working_staff(
-    time: Res<Time<Real>>,
+    time: Res<Time<crate::clock::AnimationTime>>,
     library: Res<crate::CharacterLibrary>,
     staff: Query<(Entity, &PeonStatus, &Children), With<StaffMember>>,
     rigs: Query<&crate::CharacterRig>,
@@ -528,7 +528,7 @@ pub(crate) fn update_object_markers(
 
 /// Smoke rising and sparks flashing from broken objects.
 pub(crate) fn animate_breakdowns(
-    time: Res<Time<Real>>,
+    time: Res<Time<crate::clock::AnimationTime>>,
     markers: Res<ObjectMarkers>,
     mut transforms: Query<&mut Transform>,
 ) {

@@ -273,6 +273,58 @@ fn auto_restock_toggle_and_restock_now() {
 }
 
 #[test]
+fn restock_now_orders_the_amount_on_the_slider() {
+    use crate::restock_slider::{RestockLabel, RestockSlider};
+    use bevy::ui_widgets::ValueChange;
+
+    let mut app = app();
+    // 6 of 12 cans on the shelf, room for 6 at 1.00 each, money for 4.
+    app.insert_resource(protocol::economy::Wallet {
+        balance: Money::credits(4),
+    });
+    let cabinet = spawn_cabinet(&mut app);
+    select(&mut app, Some(cabinet));
+    app.update();
+    let label = find::<RestockLabel>(&mut app, |l| l.0 == 0);
+    assert_eq!(
+        app.world().get::<Text>(label).unwrap().0,
+        "Order 4 cans \u{00B7} 4.00 cr  \u{00B7}  can afford 4"
+    );
+    let restock = find::<inspector::RestockButton>(&mut app, |r| r.0 == 0);
+    app.world_mut().trigger(Activate { entity: restock });
+    app.update();
+    assert_eq!(
+        sent(&mut app),
+        [EconomyCommand::RestockNow {
+            object: ORIGIN,
+            slot: 0,
+            units: Some(4),
+        }],
+        "the slider starts at what the wallet covers"
+    );
+    // Dragging to a level of 8 orders 2; past what the wallet covers stops there.
+    let slider = find::<RestockSlider>(&mut app, |s| s.0 == 0);
+    for (level, units) in [(8.0_f32, 2), (12.0, 4)] {
+        app.world_mut().trigger(ValueChange {
+            source: slider,
+            value: level,
+            is_final: true,
+        });
+        app.update();
+        app.world_mut().trigger(Activate { entity: restock });
+        app.update();
+        assert_eq!(
+            sent(&mut app),
+            [EconomyCommand::RestockNow {
+                object: ORIGIN,
+                slot: 0,
+                units: Some(units),
+            }]
+        );
+    }
+}
+
+#[test]
 fn close_button_clears_the_selection() {
     let mut app = app();
     let cabinet = spawn_cabinet(&mut app);

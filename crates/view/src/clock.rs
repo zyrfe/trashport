@@ -43,6 +43,9 @@ impl SmoothTick {
         } else {
             received
         };
+        if self.synced && self.rate == 0.0 {
+            return;
+        }
         self.tick += dt * self.rate;
         let error = target - self.tick;
         if !self.synced || error.abs() > (self.rate * 0.75).max(4.0) {
@@ -90,6 +93,25 @@ mod tests {
     }
 
     #[test]
+    fn paused_tick_stays_frozen_and_resumes() {
+        let mut smooth = SmoothTick::default();
+        let mut clock = GameClock {
+            tick: 100,
+            speed: GameSpeed::Normal,
+        };
+        smooth.advance(&clock, 0.016);
+        let frozen = smooth.tick;
+        clock.speed = GameSpeed::Paused;
+        for _ in 0..60 {
+            smooth.advance(&clock, 0.016);
+        }
+        assert_eq!(smooth.tick, frozen);
+        clock.speed = GameSpeed::Normal;
+        smooth.advance(&clock, 0.016);
+        assert!(smooth.tick > frozen);
+    }
+
+    #[test]
     fn progress_is_clamped() {
         let smooth = SmoothTick {
             tick: 15.0,
@@ -100,5 +122,36 @@ mod tests {
         assert_eq!(smooth.progress(20, 30), 0.0);
         assert_eq!(smooth.progress(0, 10), 1.0);
         assert_eq!(smooth.progress(10, 10), 1.0);
+    }
+}
+
+/// Real-time visual phases that freeze with the replicated game clock.
+#[derive(Default, Debug)]
+pub struct AnimationTime;
+
+pub(crate) fn advance_animation_time(
+    real: Res<Time<Real>>,
+    clock: Option<Res<GameClock>>,
+    mut time: ResMut<Time<AnimationTime>>,
+) {
+    let paused = clock.is_some_and(|clock| clock.speed == protocol::clock::GameSpeed::Paused);
+    time.advance_by(if paused {
+        std::time::Duration::ZERO
+    } else {
+        real.delta()
+    });
+}
+
+pub(crate) fn pause_animations(
+    clock: Option<Res<GameClock>>,
+    mut players: Query<&mut AnimationPlayer>,
+) {
+    let paused = clock.is_some_and(|clock| clock.speed == protocol::clock::GameSpeed::Paused);
+    for mut player in &mut players {
+        if paused {
+            player.pause_all();
+        } else {
+            player.resume_all();
+        }
     }
 }

@@ -14,7 +14,8 @@ use bevy::{
     render::{
         RenderPlugin,
         pipelined_rendering::PipelinedRenderingPlugin,
-        render_resource::TextureFormat,
+        render_resource::{PollType, TextureFormat},
+        renderer::RenderDevice,
         view::screenshot::{Screenshot, ScreenshotCaptured},
     },
     window::ExitCondition,
@@ -244,9 +245,16 @@ fn capture(
 
     let start = Instant::now();
     let mut ready_frames = 0;
-    while start.elapsed() < Duration::from_secs(60) {
+    while start.elapsed() < Duration::from_secs(180) {
         app.update();
         let world = app.world_mut();
+        world
+            .resource::<RenderDevice>()
+            .wgpu_device()
+            .poll(PollType::Wait {
+                submission_index: None,
+                timeout: Some(Duration::from_secs(60)),
+            })?;
         let mut state = world.resource_mut::<Capture>();
         if let Some(result) = state.saved.take() {
             return result.map_err(Into::into);
@@ -254,6 +262,7 @@ fn capture(
         if state.ready == total {
             ready_frames += 1;
             if ready_frames == 8 {
+                eprintln!("Capturing {total} models to {}", output.display());
                 let path = output.clone();
                 world.spawn(Screenshot::image(target.clone())).observe(
                     move |shot: On<ScreenshotCaptured>, mut state: ResMut<Capture>| {

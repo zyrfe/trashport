@@ -1,0 +1,8 @@
+(
+    id: "trivet",
+    category: "characters",
+    bounds: (min: (-0.4256, 0.002, -0.302), max: (0.4256, 1.8049, 0.531)),
+    sockets: {},
+    animations: ["Idle", "Walk"],
+    triangles: 5070,
+)

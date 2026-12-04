@@ -1,0 +1,10 @@
+// Locomotion studies with a familiar counter for height and reach.
+(
+    models: [
+        (model: "characters/trivet", at: (-1.12,0,.38), yaw: 4),
+        (model: "props/rock_vendor", at: (.15,0,-.48)),
+        (model: "characters/whorl", at: (1.14,0,.55), yaw: -48),
+    ],
+    azimuth: 13,
+    elevation: 13,
+)

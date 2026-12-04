@@ -212,7 +212,7 @@ pub fn peon_action(activity: Option<Activity>, seated: bool, staff_at_post: bool
 /// speed, turns it to face its way, and sets its gait. A peon occupying a
 /// socket glides onto it instead.
 pub(crate) fn move_peons(
-    time: Res<Time<Real>>,
+    time: Res<Time<crate::clock::AnimationTime>>,
     clock: Option<Res<GameClock>>,
     metas: Res<ModelMetas>,
     objects: Query<&PlacedObject>,

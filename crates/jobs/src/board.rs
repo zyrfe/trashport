@@ -192,7 +192,6 @@ pub struct JobBoard {
     open_by_age: [BTreeSet<(u64, JobId)>; JobKind::COUNT],
     /// Claimed jobs and who has them.
     claimed: BTreeMap<JobId, Entity>,
-    parked: BTreeSet<JobId>,
     /// Claimed and parked jobs, per kind.
     claimed_count: [u32; JobKind::COUNT],
     parked_count: [u32; JobKind::COUNT],
@@ -518,7 +517,7 @@ impl JobBoard {
 
     /// Parks open jobs that none of `workers` (entity, role, walkable tile)
     /// can reach, and unparks those that one now can. Checks jobs posted or
-    /// handed back since the last call; all parked jobs when the map has
+    /// handed back since the last call; all open jobs when the map has
     /// changed; and every open job of a role whose workers came or went. A
     /// role with no workers parks nothing.
     pub fn refresh_reachability(
@@ -529,7 +528,11 @@ impl JobBoard {
         let mut ids = std::mem::take(&mut self.to_check);
         if self.seen_revision != Some(nav.revision()) {
             self.seen_revision = Some(nav.revision());
-            ids.extend(self.parked.iter().copied());
+            // A landing can cover a previously reachable job just as a
+            // departure can uncover a parked one.
+            for open in &self.open_by_age {
+                ids.extend(open.iter().map(|(_, id)| *id));
+            }
         }
         for role in StaffRole::ALL {
             let mut seen: Vec<Entity> = workers
@@ -615,11 +618,9 @@ impl JobBoard {
         let index = &mut self.claimable[kind.role().index()];
         if parked {
             index.remove(key, id, tile);
-            self.parked.insert(id);
             self.parked_count[kind.index()] += 1;
         } else {
             index.insert(key, id, tile);
-            self.parked.remove(&id);
             self.parked_count[kind.index()] -= 1;
             self.version += 1;
         }
@@ -635,7 +636,6 @@ impl JobBoard {
             JobState::Open => {
                 self.open_by_age[kind.index()].remove(&(job.posted, id));
                 if job.parked {
-                    self.parked.remove(&id);
                     self.parked_count[kind.index()] -= 1;
                 } else {
                     self.claimable[kind.role().index()].remove(key, id, tile);
@@ -750,8 +750,7 @@ impl JobBoard {
     }
 
     /// The board as it was saved. The claim indexes are rebuilt from the
-    /// jobs; the nav map takes up its saved revision, so `seen_revision`
-    /// still matches it.
+    /// jobs. The first upkeep checks their saved reachability against the map.
     pub(crate) fn from_saved(saved: SavedBoard) -> Self {
         let mut board = JobBoard {
             now: saved.now,
@@ -759,7 +758,8 @@ impl JobBoard {
             version: saved.version,
             done: saved.done,
             checks: saved.checks,
-            seen_revision: saved.seen_revision,
+            // Older saves could list work beneath a docked ship as reachable.
+            seen_revision: None,
             to_check: saved.to_check,
             finished: saved.finished.into_iter().collect(),
             finished_order: saved.finished_order.into_iter().collect(),
@@ -788,7 +788,6 @@ impl JobBoard {
                 JobState::Open => {
                     board.open_by_age[kind].insert((job.posted, id));
                     if job.parked {
-                        board.parked.insert(id);
                         board.parked_count[kind] += 1;
                     } else {
                         board.claimable[job.spec.kind.role().index()].insert(

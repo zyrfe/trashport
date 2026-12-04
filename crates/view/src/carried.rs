@@ -231,6 +231,7 @@ pub(crate) fn restore_carried_peon(
 /// has moved them this frame; holds one just set down on the drop spot.
 pub(crate) fn hold_carried_peon(
     time: Res<Time<Real>>,
+    animation_time: Res<Time<crate::clock::AnimationTime>>,
     mut carried: ResMut<CarriedFigure>,
     mut restore: ResMut<CarryRestore>,
     motions: Query<&PeonMotion>,
@@ -241,7 +242,7 @@ pub(crate) fn hold_carried_peon(
         && let Ok(mut transform) = transforms.get_mut(peon)
     {
         restore.0 = Some((peon, *transform));
-        let (offset, rotation) = dangle(now);
+        let (offset, rotation) = dangle(animation_time.elapsed_secs());
         transform.translation = at + offset;
         transform.rotation = rotation;
         return;
@@ -265,7 +266,7 @@ pub(crate) fn hold_carried_peon(
 /// Draws the new hire's stand-in, the tile marker and the label.
 pub(crate) fn draw_carried(
     mut commands: Commands,
-    time: Res<Time<Real>>,
+    animation_time: Res<Time<crate::clock::AnimationTime>>,
     carried: Res<CarriedFigure>,
     asset_server: Res<AssetServer>,
     looks: Option<Res<CarryMaterials>>,
@@ -321,7 +322,7 @@ pub(crate) fn draw_carried(
     if let Ok((entity, mut hire, mut transform, mut visibility)) = figure.single_mut() {
         match (carried.held, carried.at) {
             (Some(Carried::Hire(role)), Some(at)) => {
-                let (offset, rotation) = dangle(time.elapsed_secs());
+                let (offset, rotation) = dangle(animation_time.elapsed_secs());
                 transform.translation = at + offset;
                 transform.rotation = rotation;
                 visibility.set_if_neq(Visibility::Visible);

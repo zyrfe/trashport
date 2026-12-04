@@ -80,6 +80,26 @@
         default_price: 14.25,
         description: "Fried regolith. Mostly crunch.",
     ),
+    (
+        id: "jam_geode",
+        name: "Jam Geode",
+        kind: Food,
+        unit: "nodule",
+        wholesale: 6.80,
+        fair_price: 19.00,
+        default_price: 18.00,
+        description: "Crack the dark rind along its cream seam. The purple quartz inside tastes of blackcurrant.",
+    ),
+    (
+        id: "sun_salt",
+        name: "Sun Salt",
+        kind: Food,
+        unit: "nugget",
+        wholesale: 4.20,
+        fair_price: 12.00,
+        default_price: 11.40,
+        description: "Amber salt pebbles from a dried-up moon. The pale bands crunch like flaky pastry.",
+    ),
     // -- Meals: cooked in a diner. Pricier than cabinet food, better margin.
     (
         id: "crater_burger",

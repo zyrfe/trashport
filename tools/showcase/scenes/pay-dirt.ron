@@ -1,0 +1,8 @@
+(
+    models: [
+        (model: "props/rock_vendor"),
+        (model: "characters/bruiser", at: (-1.27, 0, 0.55), yaw: 74),
+    ],
+    azimuth: 17,
+    elevation: 13,
+)
